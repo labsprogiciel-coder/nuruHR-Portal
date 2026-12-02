@@ -45,8 +45,8 @@ import { formatMoney } from "@/lib/money";
 import { ALLOWANCES, computePayslip, normalizeSlip } from "@/lib/payroll";
 import { printPayslip } from "@/lib/payroll-documents";
 import { isBatch, payoutAccount } from "@/lib/payouts";
-import { inDays, ME } from "@/lib/team";
-import type { Asset } from "@/lib/types";
+import { inDays, ME, trialStatus } from "@/lib/team";
+import type { Asset, Employee } from "@/lib/types";
 import { selectWorkspaceName, useAppStore } from "@/stores/app-store";
 import { AssetRow, AssetStatusBadge, AssignAssetDialog, heldSince } from "@/components/assets/shared";
 import { Card, CardHeader, EmptyState, PageHeader, PageRoot, StatGrid, StatTile } from "@/components/pages/shared/page-chrome";
@@ -55,6 +55,7 @@ import { AdvancesCard } from "./advances-card";
 import { AssetActions } from "./assets-page";
 import { DepartureDialog, printWorkCertificate } from "./departure-dialog";
 import { EmployeeDialog, sexLabel } from "./employee-dialog";
+import { categoryLabel } from "./employee-trial";
 import { FamilyCard, iutsSummary } from "./family";
 import { PayoutName } from "./payout-logo";
 import { ApprovalRow, ContractBadge, EmployeeAvatar, FieldList, useTeam } from "./shared";
@@ -80,6 +81,12 @@ const hashTab = (): Tab | null => {
   const hash = window.location.hash.slice(1);
   return TABS.some((t) => t.value === hash) ? (hash as Tab) : null;
 };
+
+/** "Ends June 30, 2027 · renewed once", or "Ended …" once it's over and they kept working. */
+function trialSummary(end: string, status: "running" | "ended", e: Pick<Employee, "trialRenewedOn" | "trialExtensionDays">) {
+  const extras = [e.trialRenewedOn ? "renewed once" : null, e.trialExtensionDays ? `extended ${e.trialExtensionDays} days` : null].filter(Boolean);
+  return [`${status === "running" ? "Ends" : "Ended"} ${formatLong(end)}`, ...extras].join(" · ");
+}
 
 export function EmployeePage({ id }: { id: string }) {
   const { today, employees, everyone, byId, stats, requests } = useTeam();
@@ -130,6 +137,7 @@ export function EmployeePage({ id }: { id: string }) {
   }
 
   const years = yearsOfService(e.startDate, today);
+  const trial = trialStatus(e, today);
   const nextBonus = [20, 25, 30].find((y) => y > years);
   const pending = history.filter((r) => r.status === "pending").length;
   const left = !!e.departure && e.departure.date < today;
@@ -255,7 +263,8 @@ export function EmployeePage({ id }: { id: string }) {
                   ["Department", e.department],
                   ["Reports to", e.manager || "No one"],
                   ["Office", e.location],
-                  ["Category", e.executive ? "Executive (cadre)" : "Staff"],
+                  ["Category", e.category ? categoryLabel(e.category) : "Not set"],
+                  ["IUTS status", e.executive ? "Executive (cadre)" : "Staff"],
                 ]}
               />
             </Card>
@@ -265,7 +274,7 @@ export function EmployeePage({ id }: { id: string }) {
                 rows={[
                   ["Contract", e.contract === "CDI" ? "Permanent (CDI)" : e.contractEnd ? `${e.contract} until ${formatLong(e.contractEnd)} · ${inDays(today, e.contractEnd).toLowerCase()}` : e.contract],
                   ["Start date", `${formatLong(e.startDate)} · ${years ? plural(years, "year", "years") : "less than a year"}`],
-                  ...(e.trialEnd && e.trialEnd >= today ? ([["Trial period", `Ends ${formatLong(e.trialEnd)}`]] as [string, string][]) : []),
+                  ...(e.trialEnd && trial ? ([["Trial period", trialSummary(e.trialEnd, trial, e)]] as [string, string][]) : []),
                   ["CNSS number", <span key="cnss" className="font-mono text-[13px]">{e.cnssNumber || "Not issued yet"}</span>],
                   [
                     "Dependents",

@@ -1,4 +1,5 @@
-import type { Dependent, Employee, LeaveType } from "./types";
+import { addDays, addMonths, daysInMonth, diffDays } from "./dates";
+import type { Dependent, Employee, LeaveType, TrialCategory } from "./types";
 
 /**
  * Leave rules from the Burkina Faso Labour Code: Loi n° 013-2026/ALP du 6 mai 2026, promulgated by
@@ -133,4 +134,61 @@ export function annualEntitlement(yearlyDays: number, startDate: string | undefi
   const seniority = startDate ? seniorityBonusDays(yearsOfService(startDate, today)) : 0;
   const youngMother = notYetHired ? 0 : youngMotherBonusDays(mother, today);
   return { base, seniority, youngMother, total: base + seniority + youngMother };
+}
+
+/**
+ * Trial period (engagement à l'essai). It must be in writing, as its own contract or a clause of
+ * the employment contract; without that the contract is permanent (art. 48). Its maximum length
+ * depends on the worker's category (art. 49):
+ */
+/** "huit jours pour le travailleur dont le salaire est fixé à l'heure ou à la journée" */
+export const TRIAL_DAYS_HOURLY = 8;
+/** "un mois pour le travailleur autre que le cadre, l'agent de maîtrise, le technicien et assimilés" */
+export const TRIAL_MONTHS_STAFF = 1;
+/** "trois mois pour le cadre, l'agent de maîtrise, le technicien et assimilés" */
+export const TRIAL_MONTHS_SUPERVISOR = 3;
+
+/**
+ * The trial can be renewed only once, for the same length (art. 49). Either party can end it at
+ * any time without notice or severance, unless agreed otherwise (art. 52). Working on past its
+ * end without a written renewal makes the contract permanent from the start of the trial (art. 51).
+ */
+export const TRIAL_MAX_RENEWALS = 1;
+
+const TRIAL_LENGTH: Record<TrialCategory, { days: number } | { months: number }> = {
+  hourly: { days: TRIAL_DAYS_HOURLY },
+  staff: { months: TRIAL_MONTHS_STAFF },
+  supervisor: { months: TRIAL_MONTHS_SUPERVISOR },
+};
+
+/**
+ * Last day of `periods` back-to-back trial lengths from `start`: start + length − 1 day. Months
+ * are calendar months; when the target month has no such day (a 1-month trial from 31 January),
+ * the trial ends on that month's last day.
+ */
+export function trialLastDay(start: string, category: TrialCategory, periods = 1): string {
+  const length = TRIAL_LENGTH[category];
+  if ("days" in length) return addDays(start, length.days * periods - 1);
+  const months = length.months * periods;
+  const same = addMonths(start, months);
+  // addMonths clamps to the month's last day when the day doesn't exist there
+  const clamped = Number(start.slice(8, 10)) > daysInMonth(`${same.slice(0, 7)}-01`);
+  return clamped ? same : addDays(same, -1);
+}
+
+/** Calendar days in the initial trial (before any renewal), from `start`. */
+export function trialLengthDays(start: string, category: TrialCategory): number {
+  return diffDays(start, trialLastDay(start, category)) + 1;
+}
+
+/**
+ * The latest day the trial may end: the initial length (art. 49), doubled by the one written
+ * renewal (art. 49), plus any extension the parties agreed for a suspension (art. 50). The
+ * extension equals the suspension in calendar days, which may not exceed the trial's length, so
+ * it is capped at trialLengthDays.
+ */
+export function latestTrialEnd(start: string, category: TrialCategory, opts: { renewed?: boolean; extensionDays?: number } = {}): string {
+  const end = trialLastDay(start, category, opts.renewed ? 1 + TRIAL_MAX_RENEWALS : 1);
+  const extension = Math.min(Math.max(0, Math.floor(opts.extensionDays ?? 0)), trialLengthDays(start, category));
+  return addDays(end, extension);
 }

@@ -159,6 +159,12 @@ export type Sex = "female" | "male";
 export type ContractType = "CDI" | "CDD" | "Apprentice" | "Intern";
 
 /**
+ * Category for the trial length (art. 49): paid by the hour or day; staff; or manager, supervisor
+ * or technician (cadre, agent de maîtrise, technicien et assimilés). Unrelated to `executive`.
+ */
+export type TrialCategory = "hourly" | "staff" | "supervisor";
+
+/**
  * An employee's HR file, as the admin sees it. The signed-in user is the employee with id
  * "emp-me": their identity comes from `profile` and their requests from `requests`.
  */
@@ -176,8 +182,14 @@ export type Employee = {
   contract: ContractType;
   /** CDD, apprentice and intern contracts end on this date */
   contractEnd?: string;
-  /** Last day of the trial period (période d'essai), while it runs */
+  /** Last day of the trial period (période d'essai) */
   trialEnd?: string;
+  /** Sets the longest trial allowed (art. 49); see labour-code.ts */
+  category?: TrialCategory;
+  /** The day the one written renewal of the trial was signed (art. 49) */
+  trialRenewedOn?: string;
+  /** Calendar days added to the trial for a suspension, agreed by both parties (art. 50) */
+  trialExtensionDays?: number;
   /** Gross monthly salary in FCFA */
   monthlySalary: number;
   cnssNumber: string;

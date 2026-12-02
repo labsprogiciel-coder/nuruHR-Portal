@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createSeed } from "./seed";
-import { allRequests, departmentBreakdown, employedIn, freezeRuns, monthShare, employeeLeaveStats, employees, hrAlerts, initialsOf, isCurrent, isOff, ME } from "./team";
+import { allRequests, departmentBreakdown, employedIn, freezeRuns, monthShare, employeeLeaveStats, employees, hrAlerts, initialsOf, isCurrent, isOff, ME, trialStatus } from "./team";
 import type { Employee } from "./types";
 
 const TODAY = "2026-10-31";
@@ -44,11 +44,16 @@ describe("team helpers", () => {
 
   it("lists contract ends, trial ends and anniversaries in date order", () => {
     const alerts = hrAlerts(team, TODAY);
+    // Rasmata's trial now ends Oct 31, the legal maximum for staff with one renewal (art. 49);
+    // it was Nov 30 before the trial rules, so her alert moved to the front.
     expect(alerts.map((a) => `${a.employeeId}:${a.kind}`)).toEqual([
-      "emp-ousmane:anniversary",
       "emp-rasmata:trial-end",
+      "emp-ousmane:anniversary",
       "emp-yacouba:contract-end",
     ]);
+    expect(alerts[0].label).toBe("Trial ends · without a written decision, they become permanent");
+    // Once the trial is over, no alert
+    expect(hrAlerts(team, "2026-11-01").some((a) => a.kind === "trial-end")).toBe(false);
     // Ousmane's CDD ends Dec 31: 61 days out, just past the default window
     expect(hrAlerts(team, TODAY, 61).at(-1)?.id).toBe("emp-ousmane-end");
   });
@@ -167,5 +172,22 @@ describe("hrAlerts", () => {
     expect(slices.some((d) => d.name === "Dept J" && d.count === 3)).toBe(true);
     expect(slices.slice(0, 7).map((d) => d.slot)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(departmentBreakdown([])).toEqual([]);
+  });
+});
+
+describe("trialStatus", () => {
+  const trial = { trialEnd: "2026-10-31" };
+  const left = (date: string) => ({ ...trial, departure: { date, reason: "Resignation" as const, recordedAt: "" } });
+  it("runs up to the last day, then reads as ended while they keep working", () => {
+    expect(trialStatus({}, "2026-10-01")).toBeNull();
+    expect(trialStatus(trial, "2026-10-31")).toBe("running");
+    expect(trialStatus(trial, "2026-11-01")).toBe("ended");
+    expect(trialStatus(left("2026-12-15"), "2026-11-01")).toBe("ended");
+  });
+  it("is gone when they left on or before its last day", () => {
+    expect(trialStatus(left("2026-10-31"), "2026-11-01")).toBeNull();
+    expect(trialStatus(left("2026-10-15"), "2026-11-01")).toBeNull();
+    // Even while the trial would still be running
+    expect(trialStatus(left("2026-10-15"), "2026-10-26")).toBeNull();
   });
 });

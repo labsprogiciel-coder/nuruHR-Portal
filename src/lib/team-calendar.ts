@@ -62,7 +62,8 @@ export function teamEvents(
     if (inRange(e.departure?.date)) hr("leaving", e.departure.date, "last day");
     // A recorded departure replaces the contract's own end date
     else if (inRange(e.contractEnd)) hr("end", e.contractEnd, `${e.contract} ends`);
-    if (inRange(e.trialEnd)) hr("trial", e.trialEnd, "trial period ends");
+    // No trial marker once they've left on or before its last day
+    if (inRange(e.trialEnd) && !(e.departure && e.departure.date <= e.trialEnd)) hr("trial", e.trialEnd, "trial period ends");
     const ended = [e.departure?.date, e.contractEnd].filter((d): d is string => !!d).sort()[0];
     for (let year = Number(from.slice(0, 4)); year <= Number(to.slice(0, 4)); year++) {
       const years = year - Number(e.startDate.slice(0, 4));

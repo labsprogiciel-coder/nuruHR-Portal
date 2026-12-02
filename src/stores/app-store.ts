@@ -889,6 +889,8 @@ export const useAppStore = create<AppStore>()(
       // count becomes that many approved placeholder entries, so nobody's payroll changes.
       // v12 adds an optional sex and birth date to employees (young-mother leave bonus,
       // art. 182). Saved employees get neither, so the bonus doesn't apply and balances stay put.
+      // v13 adds the trial rules (art. 48–52): an optional category, written renewal and extension
+      // on employees. Saved employees get none of them, and nothing else changes.
       migrate: (persisted, version) => {
         const next: Partial<AppState> = migrateBefore8(persisted as AppState, version);
         return migrateSaved(next, version);

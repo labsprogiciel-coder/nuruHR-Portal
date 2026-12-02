@@ -194,7 +194,8 @@ describe("family register", () => {
     const migrate = useAppStore.persist.getOptions().migrate!;
     const migrated = migrate(structuredClone(saved), 11) as AppState;
     expect(migrated.version).toBe(STATE_VERSION);
-    expect(STATE_VERSION).toBe(12);
+    // v13 (trial rules) came after this test; the v11 → current path must still hold
+    expect(STATE_VERSION).toBe(13);
     expect(migrated.team.every((e) => e.sex === undefined && e.birthDate === undefined)).toBe(true);
     expect(migrated.team).toEqual(saved.team);
     expect(migrated.dependents).toEqual(saved.dependents);
@@ -208,6 +209,26 @@ describe("family register", () => {
     }
     expect(employeeLeaveStats(employees(migrated).find((e) => e.id === "emp-rasmata")!, migrated, today).contract).toBe(10);
     for (const e of migrated.team) expect(computePayslip(e)).toEqual(computePayslip(saved.team.find((x) => x.id === e.id)!));
+  });
+
+  it("loads a v12 save without trial categories and changes nothing else", () => {
+    const seed = createSeed();
+    // A v12 save: the team as saved before categories, renewals and extensions existed
+    const saved = { ...seed, version: 12, team: seed.team.map((e) => {
+        const copy = { ...e };
+        delete copy.category;
+        delete copy.trialRenewedOn;
+        delete copy.trialExtensionDays;
+        return copy;
+      }) };
+    const migrate = useAppStore.persist.getOptions().migrate!;
+    const migrated = migrate(structuredClone(saved), 12) as AppState;
+    expect(migrated.version).toBe(STATE_VERSION);
+    expect(migrated.team.every((e) => e.category === undefined && e.trialRenewedOn === undefined && e.trialExtensionDays === undefined)).toBe(true);
+    expect(migrated.team).toEqual(saved.team);
+    expect(migrated.dependents).toEqual(saved.dependents);
+    expect(migrated.payrollRuns).toEqual(saved.payrollRuns);
+    expect(migrated.teamRequests).toEqual(saved.teamRequests);
   });
 
   it("updates the count and the payslip's family reduction on approve, reject and remove", () => {
