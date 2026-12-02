@@ -57,7 +57,7 @@ import {
   type PayoutBatch,
 } from "@/lib/payouts";
 import { requestsOf, sickMonth, type SickSplit } from "@/lib/sick-pay";
-import { employedIn, monthShare } from "@/lib/team";
+import { employedIn, employmentEnd, monthShare } from "@/lib/team";
 import type { Employee, PayoutMethod, PayrollInput, PayrollRun } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { selectWorkspaceName, useAppStore } from "@/stores/app-store";
@@ -126,7 +126,7 @@ export function PayrollPage() {
   // Sick days this month past the full-pay allowance of art. 113, from approved sick leave
   const sick = useMemo(() => {
     const by: Record<string, SickSplit> = {};
-    for (const e of everyone) by[e.id] = sickMonth(requestsOf(requests, e.id), e.startDate, current);
+    for (const e of everyone) by[e.id] = sickMonth(requestsOf(requests, e.id), e.startDate, current, employmentEnd(e));
     return by;
   }, [everyone, requests, current]);
 

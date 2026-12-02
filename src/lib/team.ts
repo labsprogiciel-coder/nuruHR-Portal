@@ -41,9 +41,13 @@ export function isCurrent(e: Pick<Employee, "departure">, today: string) {
  * Worked at least part of `month` ("YYYY-MM"): started by its end and hadn't left or reached
  * the end of the contract before it began. With both dates set, the earlier one counts.
  */
+/** Someone's last day of employment: the earlier of their departure and contract end, if any. */
+export function employmentEnd(e: Pick<Employee, "contractEnd" | "departure">): string | undefined {
+  return [e.departure?.date, e.contractEnd].filter((d): d is string => !!d).sort()[0];
+}
+
 export function employedIn(e: Pick<Employee, "startDate" | "contractEnd" | "departure">, month: string) {
-  const ends = [e.departure?.date, e.contractEnd].filter((d): d is string => !!d).sort();
-  const end = ends[0];
+  const end = employmentEnd(e);
   return e.startDate.slice(0, 7) <= month && (!end || end.slice(0, 7) >= month);
 }
 
@@ -55,7 +59,7 @@ export function employedIn(e: Pick<Employee, "startDate" | "contractEnd" | "depa
 export function monthShare(e: Pick<Employee, "startDate" | "contractEnd" | "departure">, month: string) {
   if (!employedIn(e, month)) return 0;
   const total = daysInMonth(`${month}-01`);
-  const end = [e.departure?.date, e.contractEnd].filter((d): d is string => !!d).sort()[0];
+  const end = employmentEnd(e);
   const first = e.startDate.slice(0, 7) === month ? Number(e.startDate.slice(8, 10)) : 1;
   const last = end && end.slice(0, 7) === month ? Number(end.slice(8, 10)) : total;
   return Math.max(0, last - first + 1) / total;
@@ -78,7 +82,7 @@ export function freezeRuns(runs: Record<string, PayrollRun>, team: Employee[], r
             lines: Object.fromEntries(
               team
                 .filter((e) => employedIn(e, month))
-                .map((e) => [e.id, computePayslip(e, {}, 0, monthShare(e, month), sickMonth(requestsOf(requests, e.id), e.startDate, month))]),
+                .map((e) => [e.id, computePayslip(e, {}, 0, monthShare(e, month), sickMonth(requestsOf(requests, e.id), e.startDate, month, employmentEnd(e)))]),
             ),
           },
     ]),

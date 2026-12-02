@@ -552,7 +552,7 @@ function SickPayCard({ sick, startDate }: { sick: SickYear; startDate: string })
       />
       {usedUp ? (
         <p role="status" className="t-12 flex items-center gap-1.5 border-t border-subtle px-4 py-2.5 text-warning">
-          <AlertTriangleIcon className="size-3.5 shrink-0" aria-hidden /> Paid allowance used up: further sick days this year are unpaid.
+          <AlertTriangleIcon className="size-3.5 shrink-0" aria-hidden /> Paid allowance used up at this seniority tier: further sick days this year are unpaid unless they start once a higher tier applies.
         </p>
       ) : null}
     </Card>

@@ -53,7 +53,8 @@ export function sickAbsences(requests: SickRequest[]): { from: string; to: strin
 
 /** Every sick day in `year`, oldest first, with how it is paid. */
 export function sickDays(requests: SickRequest[], startDate: string | undefined, year: number): SickDay[] {
-  const first = `${year}-01-01`;
+  // Days before someone started are not theirs to be paid for, nor count against the allowance
+  const first = startDate && startDate > `${year}-01-01` ? startDate : `${year}-01-01`;
   const last = `${year}-12-31`;
   const days: SickDay[] = [];
   for (const a of sickAbsences(requests)) {
@@ -76,10 +77,15 @@ export function splitDays(days: SickDay[], from: string, to: string): SickSplit 
   return split;
 }
 
-/** An employee's sick days in a payroll month ("YYYY-MM"), by pay. */
-export function sickMonth(requests: SickRequest[], startDate: string | undefined, month: string): SickSplit {
+/**
+ * An employee's sick days in a payroll month ("YYYY-MM"), by pay. Only days they were employed
+ * count: from their start date (see sickDays) to `lastDay` (the earlier of departure and contract end, see
+ * employmentEnd), the same days monthShare pays for.
+ */
+export function sickMonth(requests: SickRequest[], startDate: string | undefined, month: string, lastDay?: string): SickSplit {
   const from = `${month}-01`;
-  const to = `${month}-${String(daysInMonth(from)).padStart(2, "0")}`;
+  const end = `${month}-${String(daysInMonth(from)).padStart(2, "0")}`;
+  const to = lastDay && lastDay < end ? lastDay : end;
   return splitDays(sickDays(requests, startDate, Number(month.slice(0, 4))), from, to);
 }
 

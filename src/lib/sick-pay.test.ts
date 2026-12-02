@@ -185,7 +185,7 @@ describe("sick days in a payroll month", () => {
 });
 
 describe("a sick request being filled in", () => {
-  const start = startFor(0);
+  const start = "2025-12-01"; // tier 1 all through 2026's first months
   it("prices the new days after the year's other sick leave", () => {
     const others = [sick("2026-02-01", "2026-02-25", "approved", "a")]; // 25 full
     expect(requestSickPay(others, start, { from: "2026-03-01", to: "2026-03-10" })).toEqual({ full: 5, half: 5, unpaid: 0 });
@@ -253,6 +253,19 @@ describe("sick leave on the payslip", () => {
     // Tier 1: 31 August days (30 full, 1 half), then 20 September days at half pay
     expect(runs["2026-09"].lines!["emp-ousmane"].sick).toEqual({ half: 20, unpaid: 0, amount: 150_000 });
     expect(freezeRuns(runs, team, [])["2026-09"]).toBe(runs["2026-09"]);
+  });
+
+  it("counts only sick days while employed, in the month someone leaves or starts", () => {
+    const seed = createSeed();
+    const base = seed.team.find((x) => x.id === "emp-ousmane")!;
+    const leaver = { ...base, departure: { date: "2026-09-10", reason: "Other" as const, recordedAt: "" } };
+    const requests: TeamRequest[] = [{ ...(sick("2026-08-01", "2026-09-20") as TeamRequest), id: "s", employeeId: "emp-ousmane", days: 0, duration: "", allDay: true, notes: "", submittedAt: "" }];
+    // 10 September days at half pay, not the 20 booked
+    expect(sickMonth(requests, leaver.startDate, "2026-09", "2026-09-10")).toEqual({ full: 0, half: 10, unpaid: 0 });
+    const runs = freezeRuns({ "2026-09": { month: "2026-09", status: "paid", validatedAt: "" } }, [leaver], requests);
+    expect(runs["2026-09"].lines!["emp-ousmane"].sick).toEqual({ half: 10, unpaid: 0, amount: 75_000 });
+    // Days booked before a start date count for nothing
+    expect(sickMonth([sick("2026-03-01", "2026-03-31")], "2026-03-20", "2026-03")).toEqual({ full: 12, half: 0, unpaid: 0 });
   });
 
   it("shows half pay in the seed's draft month", () => {
