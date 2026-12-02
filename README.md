@@ -46,6 +46,10 @@ npm run dev
 Open http://localhost:3000. To return to the exact design state, use
 **Settings → Data → Reset demo data** (or clear site data).
 
+The portal's public address (used for page metadata and link previews) comes from
+`NEXT_PUBLIC_SITE_URL`. Until the real domain is chosen it falls back to the
+placeholder `https://nuruhr.example`; set the variable when deploying.
+
 ## What works
 
 - **Calendar** — week / day / month views; drag on empty space to create, drag
@@ -121,4 +125,5 @@ available, 2 pending requests, 16 national holidays.
 
 ## License
 
-[MIT](LICENSE) © 2026 Kargul Studio
+[MIT](LICENSE) © 2026 Kargul Studio. Nuru is built on their design prototype; the
+licence requires this notice to stay with the code.

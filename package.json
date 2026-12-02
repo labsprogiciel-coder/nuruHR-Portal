@@ -1,5 +1,5 @@
 {
-  "name": "calender-app",
+  "name": "nuruhr-portal",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -39,5 +39,5 @@
   },
   "license": "MIT",
   "description": "Nuru — an HR portal for West African SMBs: time off under the Burkina Faso Labour Code, national holidays and FCFA amounts.",
-  "author": "Kargul Studio <dev@kargul.studio> (https://kargul.studio)"
+  "author": "Progiciel Labs"
 }
