@@ -8,7 +8,7 @@ export const DESIGN_DATE = "2026-11-10";
 /** Used only for server rendering; the browser swaps in the real date on hydration. */
 export const SERVER_TODAY = "2026-10-26";
 
-export const STATE_VERSION = 12;
+export const STATE_VERSION = 13;
 
 const h = (hours: number, minutes = 0) => hours * 60 + minutes;
 
@@ -438,15 +438,20 @@ function seedData(): AppState {
     // Sex and a few birth dates feed the young-mother leave bonus (art. 182). Rasmata is the one
     // woman under 22 on 1 January 2026 (born Nov 2004) with an approved child (Josué), so she
     // gets +2 days this year; Yacouba is under 22 too but the rule is for women only.
+    // Each has a category for the trial length (art. 49). Rasmata is on trial as staff: one month
+    // from Sep 1, renewed once in writing, so it can last until Oct 31 (art. 49); her end used to
+    // be Nov 30, past that limit. It ends inside the 60-day alert window of SERVER_TODAY (Oct 26),
+    // so the warning shows for the seed's fixed dates (and tests); on a later real date her trial
+    // reads as "Ended". A later end would need a different category or start, and both are pinned.
     team: [
-      emp("emp-me", "Aminata Ouédraogo", "Product Designer", "Design", "Issouf Sawadogo", "Ouagadougou", "2023-09-01", "CDI", 850_000, { sex: "female", birthDate: "1994-03-12", carryoverDays: 4, allowances: { housing: 100_000, transport: 25_000 } }),
-      emp("emp-mariam", "Mariam Traoré", "Managing Director", "Management", "—", "Ouagadougou", "2015-01-05", "CDI", 2_100_000, { sex: "female", birthDate: "1977-08-24", executive: true, allowances: { housing: 250_000, transport: 50_000, function: 150_000 } }),
-      emp("emp-issouf", "Issouf Sawadogo", "Head of Product", "Product", "Mariam Traoré", "Ouagadougou", "2004-03-01", "CDI", 1_450_000, { sex: "male", carryoverDays: 6, executive: true, allowances: { housing: 150_000, transport: 40_000, function: 75_000 } }),
-      emp("emp-boukary", "Boukary Compaoré", "Software Engineer", "Engineering", "Issouf Sawadogo", "Ouagadougou", "2021-06-14", "CDI", 950_000, { sex: "male", carryoverDays: 2, allowances: { housing: 100_000, transport: 25_000 } }),
-      emp("emp-salimata", "Salimata Zongo", "Accountant", "Finance", "Mariam Traoré", "Ouagadougou", "2019-02-01", "CDI", 780_000, { sex: "female", birthDate: "1989-05-27", executive: true, allowances: { housing: 80_000, transport: 25_000 } }),
-      emp("emp-ousmane", "Ousmane Kaboré", "Sales Representative", "Sales", "Mariam Traoré", "Bobo-Dioulasso", "2025-11-17", "CDD", 450_000, { sex: "male", contractEnd: "2026-12-31", allowances: { transport: 30_000, other: 20_000 } }),
-      emp("emp-rasmata", "Rasmata Ilboudo", "Customer Support Agent", "Operations", "Salimata Zongo", "Ouagadougou", "2026-09-01", "CDI", 380_000, { sex: "female", birthDate: "2004-11-02", trialEnd: "2026-11-30", allowances: { transport: 20_000 } }),
-      emp("emp-yacouba", "Yacouba Ouattara", "Data Intern", "Engineering", "Boukary Compaoré", "Ouagadougou", "2026-07-01", "Intern", 150_000, { sex: "male", birthDate: "2005-02-18", contractEnd: "2026-12-20" }),
+      emp("emp-me", "Aminata Ouédraogo", "Product Designer", "Design", "Issouf Sawadogo", "Ouagadougou", "2023-09-01", "CDI", 850_000, { category: "staff", sex: "female", birthDate: "1994-03-12", carryoverDays: 4, allowances: { housing: 100_000, transport: 25_000 } }),
+      emp("emp-mariam", "Mariam Traoré", "Managing Director", "Management", "—", "Ouagadougou", "2015-01-05", "CDI", 2_100_000, { category: "supervisor", sex: "female", birthDate: "1977-08-24", executive: true, allowances: { housing: 250_000, transport: 50_000, function: 150_000 } }),
+      emp("emp-issouf", "Issouf Sawadogo", "Head of Product", "Product", "Mariam Traoré", "Ouagadougou", "2004-03-01", "CDI", 1_450_000, { category: "supervisor", sex: "male", carryoverDays: 6, executive: true, allowances: { housing: 150_000, transport: 40_000, function: 75_000 } }),
+      emp("emp-boukary", "Boukary Compaoré", "Software Engineer", "Engineering", "Issouf Sawadogo", "Ouagadougou", "2021-06-14", "CDI", 950_000, { category: "supervisor", sex: "male", carryoverDays: 2, allowances: { housing: 100_000, transport: 25_000 } }),
+      emp("emp-salimata", "Salimata Zongo", "Accountant", "Finance", "Mariam Traoré", "Ouagadougou", "2019-02-01", "CDI", 780_000, { category: "supervisor", sex: "female", birthDate: "1989-05-27", executive: true, allowances: { housing: 80_000, transport: 25_000 } }),
+      emp("emp-ousmane", "Ousmane Kaboré", "Sales Representative", "Sales", "Mariam Traoré", "Bobo-Dioulasso", "2025-11-17", "CDD", 450_000, { category: "staff", sex: "male", contractEnd: "2026-12-31", allowances: { transport: 30_000, other: 20_000 } }),
+      emp("emp-rasmata", "Rasmata Ilboudo", "Customer Support Agent", "Operations", "Salimata Zongo", "Ouagadougou", "2026-09-01", "CDI", 380_000, { category: "staff", sex: "female", birthDate: "2004-11-02", trialEnd: "2026-10-31", trialRenewedOn: "2026-09-28", allowances: { transport: 20_000 } }),
+      emp("emp-yacouba", "Yacouba Ouattara", "Data Intern", "Engineering", "Boukary Compaoré", "Ouagadougou", "2026-07-01", "Intern", 150_000, { category: "staff", sex: "male", birthDate: "2005-02-18", contractEnd: "2026-12-20" }),
     ],
     teamRequests: [
       teamReq("tr-1", "emp-issouf", "approved", "Annual leave", "2026-10-26", "2026-11-06", 10, "Family trip to Bobo-Dioulasso · Oct 31 and Nov 1 are holidays", "2026-10-02"),

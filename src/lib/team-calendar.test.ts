@@ -29,6 +29,13 @@ describe("team calendar", () => {
     expect(teamEvents(gone, "2026-01-01", "2026-12-31").some((e) => e.id === "hr-emp-me-anniversary-2026")).toBe(false);
   });
 
+  it("drops the trial marker once someone has left on or before its last day", () => {
+    const trial = (s: typeof state) => teamEvents(s, "2026-10-01", "2026-10-31").some((e) => e.id === "hr-emp-rasmata-trial");
+    expect(trial(state)).toBe(true);
+    const gone = { ...state, employees: state.employees.map((e) => (e.id === "emp-rasmata" ? { ...e, departure: { date: "2026-10-15", reason: "Resignation" as const, recordedAt: "" } } : e)) };
+    expect(trial(gone)).toBe(false);
+  });
+
   it("lists a multi-day leave under every day it covers, within the range", () => {
     const events = teamEvents(state, "2026-12-28", "2027-01-10");
     const days = eventsByDay(events, "2026-12-28", "2027-01-10");

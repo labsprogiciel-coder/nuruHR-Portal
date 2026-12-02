@@ -16,6 +16,7 @@ import { ME } from "@/lib/team";
 import type { AllowanceKind, ContractType, Employee, PayoutMethod, Sex } from "@/lib/types";
 import { useToday } from "@/hooks/use-today";
 import { useAppStore } from "@/stores/app-store";
+import { CATEGORIES, NO_CATEGORY, trialProblems, withAutoTrialEnd, type TrialDraft } from "./employee-trial";
 import { familyHref } from "./family";
 import { PayoutLogo } from "./payout-logo";
 
@@ -36,7 +37,7 @@ export const sexLabel = (v: Sex) => SEXES.find((x) => x.value === v)?.label ?? v
 /** The select's value for "not given": Radix Select can't use an empty string. */
 const UNKNOWN = "unknown";
 
-type Draft = {
+type Draft = TrialDraft & {
   name: string;
   email: string;
   phone: string;
@@ -46,10 +47,8 @@ type Draft = {
   department: string;
   location: string;
   manager: string;
-  startDate: string;
   contract: ContractType;
   contractEnd: string;
-  trialEnd: string;
   monthlySalary: string;
   executive: boolean;
   cnssNumber: string;
@@ -74,6 +73,10 @@ function toDraft(e: Employee | undefined, today: string): Draft {
     contract: e?.contract ?? "CDI",
     contractEnd: e?.contractEnd ?? "",
     trialEnd: e?.trialEnd ?? "",
+    category: e?.category ?? NO_CATEGORY,
+    renewed: !!e?.trialRenewedOn,
+    trialRenewedOn: e?.trialRenewedOn ?? "",
+    trialExtensionDays: e?.trialExtensionDays ? String(e.trialExtensionDays) : "",
     monthlySalary: e ? String(e.monthlySalary) : "",
     executive: !!e?.executive,
     cnssNumber: e?.cnssNumber ?? "",
@@ -95,7 +98,7 @@ function parseAllowances(a: Record<AllowanceKind, string>): Employee["allowances
 }
 
 /** What's wrong with each field, if anything. Dates are YYYY-MM-DD, so they compare as strings. */
-function problems(d: Draft, today: string) {
+function problems(d: Draft, today: string, savedTrialEnd: string) {
   const salary = Number(d.monthlySalary);
   const carryover = Number(d.carryoverDays);
   const fixedTerm = d.contract !== "CDI";
@@ -122,12 +125,7 @@ function problems(d: Draft, today: string) {
         : d.contractEnd <= d.startDate
           ? "The end date must be after the start date."
           : null,
-    trialEnd:
-      d.trialEnd && d.trialEnd < d.startDate
-        ? "The trial can't end before the start date."
-        : d.trialEnd && fixedTerm && d.contractEnd && d.trialEnd > d.contractEnd
-          ? "The trial can't end after the contract."
-          : null,
+    ...trialProblems({ ...d, contractEnd: fixedTerm ? d.contractEnd : undefined }, savedTrialEnd),
     monthlySalary: Number.isInteger(salary) && salary > 0 ? null : "Enter the gross monthly salary in FCFA.",
     carryoverDays: Number.isFinite(carryover) && carryover >= 0 && carryover <= 60 ? null : "Between 0 and 60 days.",
     allowances: Object.values(d.allowances).every((v) => !v || (Number.isInteger(Number(v)) && Number(v) >= 0))
@@ -177,8 +175,9 @@ export function EmployeeDialog({
     }
   }
 
-  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
-  const errors = problems(draft, today);
+  // Changing the category, start date, renewal or extension can move the automatic trial end
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => withAutoTrialEnd(d, { ...d, [k]: v }, today));
+  const errors = problems(draft, today, employee?.trialEnd ?? "");
   const err = (k: keyof typeof errors) => (showErrors ? errors[k] : null);
   // Going to Family closes the dialog, so don't offer it while there are unsaved edits.
   const edited = !!employee && JSON.stringify(draft) !== JSON.stringify(toDraft(employee, today));
@@ -221,6 +220,10 @@ export function EmployeeDialog({
       contract: draft.contract,
       contractEnd: fixedTerm ? draft.contractEnd : undefined,
       trialEnd: draft.trialEnd || undefined,
+      category: draft.category === NO_CATEGORY ? undefined : draft.category,
+      // Renewal and extension only mean something with a trial
+      trialRenewedOn: draft.trialEnd && draft.renewed ? draft.trialRenewedOn : undefined,
+      trialExtensionDays: draft.trialEnd && Number(draft.trialExtensionDays) > 0 ? Number(draft.trialExtensionDays) : undefined,
       monthlySalary: salary,
       executive: draft.executive,
       cnssNumber: draft.cnssNumber.trim(),
@@ -336,9 +339,62 @@ export function EmployeeDialog({
                   <Input id="emp-end" type="date" min={draft.startDate} value={draft.contractEnd} onChange={(e) => set("contractEnd", e.target.value)} aria-invalid={!!err("contractEnd")} />
                 </Field>
               ) : null}
+              <Field label="Category" htmlFor="emp-category" error={err("category")} hint="Sets the longest trial (art. 49)">
+                <Select value={draft.category} onValueChange={(v) => set("category", v as Draft["category"])}>
+                  <SelectTrigger id="emp-category" className="w-full" aria-invalid={!!err("category")}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_CATEGORY}>Not set</SelectItem>
+                    {CATEGORIES.map((c) => (
+                      <SelectItem key={c.value} value={c.value}>
+                        {c.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
               <Field label="Trial period ends" htmlFor="emp-trial" error={err("trialEnd")} hint="Optional · période d'essai">
                 <Input id="emp-trial" type="date" min={draft.startDate} value={draft.trialEnd} onChange={(e) => set("trialEnd", e.target.value)} aria-invalid={!!err("trialEnd")} />
               </Field>
+              {draft.trialEnd ? (
+                <>
+                  <Field label="Extension for a suspension (days)" htmlFor="emp-trial-ext" error={err("trialExtensionDays")} hint="Agreed by both sides · art. 50">
+                    <Input
+                      id="emp-trial-ext"
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      step={1}
+                      placeholder="0"
+                      className="tabular-nums"
+                      value={draft.trialExtensionDays}
+                      onChange={(e) => set("trialExtensionDays", e.target.value)}
+                      aria-invalid={!!err("trialExtensionDays")}
+                    />
+                  </Field>
+                  <div className="grid content-start gap-2">
+                    <div className="flex min-h-9 items-center gap-2.5 pt-6 max-sm:pt-0">
+                      <Checkbox id="emp-trial-renewed" checked={draft.renewed} onCheckedChange={(v) => set("renewed", v === true)} />
+                      <Label htmlFor="emp-trial-renewed" className="t-14 font-normal text-fg">
+                        Renewed once, in writing
+                      </Label>
+                    </div>
+                    {draft.renewed ? (
+                      <Field label="Renewal signed on" htmlFor="emp-trial-renewed-on" error={err("trialRenewedOn")}>
+                        <Input
+                          id="emp-trial-renewed-on"
+                          type="date"
+                          min={draft.startDate}
+                          value={draft.trialRenewedOn}
+                          onChange={(e) => set("trialRenewedOn", e.target.value)}
+                          aria-invalid={!!err("trialRenewedOn")}
+                        />
+                      </Field>
+                    ) : null}
+                  </div>
+                </>
+              ) : null}
               <Field
                 label="Gross monthly salary (FCFA)"
                 htmlFor="emp-salary"

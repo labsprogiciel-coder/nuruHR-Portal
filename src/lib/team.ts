@@ -159,6 +159,16 @@ export function isOff(requests: TeamRequest[], employeeId: string, day: string) 
   return requests.some((r) => r.employeeId === employeeId && r.status === "approved" && r.from <= day && r.to >= day);
 }
 
+/**
+ * Where someone's trial stands on `today`: "running" up to its last day, then "ended" if they're
+ * still employed after it (no departure on or before that day). Null with no trial, or once
+ * they've left by its end. Nothing here changes the contract type: that's HR's call.
+ */
+export function trialStatus(e: Pick<Employee, "trialEnd" | "departure">, today: string): "running" | "ended" | null {
+  if (!e.trialEnd || (e.departure && e.departure.date <= e.trialEnd)) return null;
+  return e.trialEnd >= today ? "running" : "ended";
+}
+
 export type HrAlert = {
   id: string;
   employeeId: string;
@@ -180,8 +190,9 @@ export function hrAlerts(list: Employee[], today: string, withinDays = 60): HrAl
     if (soon(e.contractEnd)) {
       alerts.push({ id: `${e.id}-end`, employeeId: e.id, date: e.contractEnd, kind: "contract-end", label: `${e.contract} ends` });
     }
-    if (soon(e.trialEnd)) {
-      alerts.push({ id: `${e.id}-trial`, employeeId: e.id, date: e.trialEnd, kind: "trial-end", label: "Trial period ends" });
+    // Working on past the trial without a written renewal makes the contract permanent (art. 51)
+    if (soon(e.trialEnd) && trialStatus(e, today) === "running") {
+      alerts.push({ id: `${e.id}-trial`, employeeId: e.id, date: e.trialEnd, kind: "trial-end", label: "Trial ends · without a written decision, they become permanent" });
     }
     const years = yearsOfService(e.startDate, until);
     const anniversary = `${Number(e.startDate.slice(0, 4)) + years}${e.startDate.slice(4)}`;
