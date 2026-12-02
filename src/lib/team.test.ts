@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fixedTermCount } from "./labour-code";
 import { createSeed } from "./seed";
 import { allRequests, departmentBreakdown, employedIn, fixedTermOverrun, freezeRuns, monthShare, employeeLeaveStats, employees, hrAlerts, initialsOf, isCurrent, isOff, ME, trialStatus } from "./team";
-import type { Employee } from "./types";
+import type { Employee, TeamRequest } from "./types";
 
 const TODAY = "2026-10-31";
 
@@ -253,5 +253,34 @@ describe("fixed-term and visa alerts", () => {
     expect(hrAlerts([visa], "2026-12-01").map((a) => a.kind)).toEqual(["visa-renewal", "departure"]);
     // The departure still stands in for an upcoming contract end
     expect(hrAlerts([{ ...cdd, departure: { ...leaving, date: "2026-11-20" } }], "2026-11-01").map((a) => a.kind)).toEqual(["departure"]);
+  });
+});
+
+describe("hrAlerts: breastfeeding breaks (art. 172)", () => {
+  const mother = { ...base, sex: "female" as const };
+  const leave = (to: string): TeamRequest => ({
+    id: "m1",
+    employeeId: mother.id,
+    status: "approved",
+    type: "Maternity",
+    duration: "98 days",
+    days: 98,
+    from: "2025-05-26",
+    to,
+    allDay: true,
+    notes: "",
+    submittedAt: "2025-04-01T09:00:00.000Z",
+  });
+
+  it("warns when the 15 months end within the window", () => {
+    // Back on Sep 1, 2025: the breaks end on Nov 30, 2026
+    const alerts = hrAlerts([mother], "2026-11-01", 60, [leave("2025-08-31")]);
+    expect(alerts).toEqual([{ id: "e1-breastfeeding", employeeId: "e1", date: "2026-11-30", kind: "breastfeeding-end", label: "Breastfeeding breaks end" }]);
+    // Too far ahead, already over, or someone else's leave: nothing
+    expect(hrAlerts([mother], "2026-09-01", 60, [leave("2025-08-31")])).toEqual([]);
+    expect(hrAlerts([mother], "2026-12-01", 60, [leave("2025-08-31")])).toEqual([]);
+    expect(hrAlerts([mother], "2026-11-01", 60, [{ ...leave("2025-08-31"), employeeId: "other" }])).toEqual([]);
+    // Without requests, as before
+    expect(hrAlerts([mother], "2026-11-01")).toEqual([]);
   });
 });

@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { allowedReason, DEPARTURE_REASONS, departureReasons, endOfContractPaymentDue, endsFixedTermEarly, reasonLabel } from "./departure-reasons";
+import {
+  allowedReason,
+  DEPARTURE_REASONS,
+  departureReasons,
+  endOfContractPaymentDue,
+  endsFixedTermEarly,
+  MATERNITY_DISMISSAL_NOTE,
+  maternityDepartureNotes,
+  POST_BIRTH_NOTE,
+  reasonLabel,
+} from "./departure-reasons";
 
 const cdd = { contract: "CDD" as const, contractEnd: "2026-12-31" };
 
@@ -40,5 +50,33 @@ describe("departure reasons for a fixed-term contract (art. 69, 71)", () => {
     expect(endOfContractPaymentDue(cdd, { date: "2026-12-31", reason: "Resignation" })).toBe(false);
     expect(endOfContractPaymentDue(cdd, { date: "2026-12-30", reason: "End of contract" })).toBe(false);
     expect(endOfContractPaymentDue({ contract: "Intern", contractEnd: "2026-12-31" }, { date: "2026-12-31", reason: "End of contract" })).toBe(false);
+  });
+});
+
+describe("departure reasons during maternity leave (art. 171)", () => {
+  const cdi = { contract: "CDI" as const };
+  const leave = [{ type: "Maternity" as const, status: "approved" as const, from: "2027-01-11", to: "2027-04-18", birthDate: "2027-03-20" }];
+
+  it("doesn't offer dismissal while she's on approved maternity leave", () => {
+    expect(departureReasons(cdi, "2027-02-01", leave)).not.toContain("Dismissal");
+    expect(departureReasons(cdi, "2027-02-01", leave)).toEqual(DEPARTURE_REASONS.filter((r) => r !== "Dismissal"));
+    expect(departureReasons(cdi, "2027-02-01", leave)).toContain("Resignation");
+    expect(allowedReason(cdi, "2027-02-01", "Dismissal", leave)).toBe("Resignation");
+    expect(maternityDepartureNotes(leave, "2027-02-01")).toEqual([MATERNITY_DISMISSAL_NOTE]);
+    // Before and after the leave, every reason
+    expect(departureReasons(cdi, "2027-01-10", leave)).toBe(DEPARTURE_REASONS);
+    expect(departureReasons(cdi, "2027-04-19", leave)).toBe(DEPARTURE_REASONS);
+    // A pending request doesn't count
+    expect(departureReasons(cdi, "2027-02-01", [{ ...leave[0], status: "pending" as const }])).toBe(DEPARTURE_REASONS);
+    // Early end of a CDD: the art. 69 reasons, none of which is dismissal
+    expect(departureReasons({ contract: "CDD", contractEnd: "2027-12-31" }, "2027-02-01", leave)).toEqual(["Mutual agreement", "Serious misconduct"]);
+  });
+
+  it("says she can't work in the 6 weeks after a recorded birth", () => {
+    expect(maternityDepartureNotes(leave, "2027-04-10")).toEqual([MATERNITY_DISMISSAL_NOTE, POST_BIRTH_NOTE]);
+    // After the leave, still inside the 6 weeks (to Apr 30): information only, every reason offered
+    expect(maternityDepartureNotes(leave, "2027-04-25")).toEqual([POST_BIRTH_NOTE]);
+    expect(departureReasons(cdi, "2027-04-25", leave)).toBe(DEPARTURE_REASONS);
+    expect(maternityDepartureNotes(leave, "2027-05-01")).toEqual([]);
   });
 });

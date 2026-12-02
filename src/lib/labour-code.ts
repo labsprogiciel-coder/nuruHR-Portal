@@ -1,5 +1,5 @@
 import { addDays, addMonths, daysInMonth, diffDays } from "./dates";
-import type { Dependent, Employee, FixedTermContract, FixedTermExemption, LeaveType, TrialCategory } from "./types";
+import type { Dependent, Employee, FixedTermContract, FixedTermExemption, LeaveRequest, LeaveType, TrialCategory } from "./types";
 
 /**
  * Leave rules from the Burkina Faso Labour Code: Loi n° 013-2026/ALP du 6 mai 2026, promulgated by
@@ -32,6 +32,169 @@ export const FAMILY_EVENT_DAYS = 15;
 export const MATERNITY_WEEKS = 14;
 /** It can be extended by up to 3 weeks for a certified illness caused by the pregnancy or the birth (art. 169). */
 export const MATERNITY_EXTENSION_WEEKS = 3;
+
+/**
+ * Maternity leave in detail (art. 169–172).
+ * Art. 169 al. 1: the leave starts "au plus tôt huit semaines et au plus tard quatre semaines avant
+ * la date présumée de l'accouchement". Al. 2: "Toutefois, la femme enceinte peut bénéficier du congé
+ * de maternité au plus tard deux semaines avant la date présumée de l'accouchement, après avis d'un
+ * médecin attesté par un certificat médical." Al. 3: "La femme ne peut bénéficier d'un congé de
+ * maternité de plus de dix semaines à partir de la date effective de l'accouchement, sauf cas
+ * d'accouchement avant la date présumée ou de départ en congé de maternité moins de quatre semaines
+ * avant la date présumée de l'accouchement conformément à l'alinéa 2 ci-dessus."
+ * Art. 170 (pay during the 14 weeks: social security, with the employer paying the part not
+ * subject to contributions) is not modelled here; payroll is unchanged.
+ */
+export const MATERNITY_EARLIEST_WEEKS_BEFORE = 8;
+export const MATERNITY_LATEST_WEEKS_BEFORE = 4;
+/** With a doctor's certificate (art. 169 al. 2) */
+export const MATERNITY_CERTIFIED_LATEST_WEEKS_BEFORE = 2;
+/** At most 10 weeks of leave from the actual birth, with the al. 3 exceptions */
+export const MATERNITY_POST_BIRTH_WEEKS = 10;
+/** "Il ne peut en outre, même avec son accord, l'employer dans les six semaines qui suivent son accouchement." (art. 171) */
+export const POST_BIRTH_NO_WORK_WEEKS = 6;
+/** Breastfeeding breaks: 15 months from her return to work, 1 h 30 in all per working day, paid (art. 172). */
+export const BREASTFEEDING_MONTHS = 15;
+export const BREASTFEEDING_MINUTES_PER_DAY = 90;
+
+/** What the maternity rules read on a request. */
+export type MaternityFacts = {
+  from: string;
+  to: string;
+  dueDate?: string;
+  lateStartCertified?: boolean;
+  extensionWeeks?: number;
+  birthDate?: string;
+};
+
+/** Extension weeks as a whole number from 0 to MATERNITY_EXTENSION_WEEKS. */
+export function maternityExtension(weeks: number | undefined): number {
+  return Math.min(MATERNITY_EXTENSION_WEEKS, Math.max(0, Math.floor(weeks ?? 0)));
+}
+
+/**
+ * The first and last allowed start for a due date: 8 to 4 weeks before it, or up to 2 weeks
+ * before it with a doctor's certificate (art. 169 al. 1–2).
+ */
+export function maternityStartWindow(dueDate: string, lateStartCertified = false): { earliest: string; latest: string } {
+  const latestWeeks = lateStartCertified ? MATERNITY_CERTIFIED_LATEST_WEEKS_BEFORE : MATERNITY_LATEST_WEEKS_BEFORE;
+  return { earliest: addDays(dueDate, -7 * MATERNITY_EARLIEST_WEEKS_BEFORE), latest: addDays(dueDate, -7 * latestWeeks) };
+}
+
+/**
+ * "Start between Dec 21, 2026 and Jan 18, 2027 (art. 169)" when the start is outside the window;
+ * null when it's inside, or with no due date (requests saved before the due date was asked for).
+ * `format` turns a date key into the text shown.
+ */
+export function maternityStartProblem(
+  r: Pick<MaternityFacts, "from" | "dueDate" | "lateStartCertified">,
+  format: (key: string) => string = (k) => k,
+): string | null {
+  if (!r.dueDate || !r.from) return null;
+  const { earliest, latest } = maternityStartWindow(r.dueDate, r.lateStartCertified);
+  return r.from < earliest || r.from > latest ? `Start between ${format(earliest)} and ${format(latest)} (art. 169)` : null;
+}
+
+/** Last day of a maternity leave starting on `from`: 14 weeks less a day, plus any extension weeks. */
+export function maternityEnd(from: string, extensionWeeks = 0): string {
+  return addDays(from, 7 * (MATERNITY_WEEKS + maternityExtension(extensionWeeks)) - 1);
+}
+
+/**
+ * Whether the leave started less than 4 weeks before the due date under a doctor's certificate,
+ * one of the two exceptions to the 10-week limit (art. 169 al. 3).
+ * ASSUMPTION (to confirm with a labour lawyer): the exception needs both the certificate and a
+ * start actually later than 4 weeks before the due date; with no due date on file, the
+ * certificate alone counts.
+ */
+export function lateCertifiedStart(r: Pick<MaternityFacts, "from" | "dueDate" | "lateStartCertified">): boolean {
+  if (!r.lateStartCertified) return false;
+  return !r.dueDate || r.from > maternityStartWindow(r.dueDate).latest;
+}
+
+/**
+ * The last day of leave allowed after the birth: birth date + 10 weeks − 1 day, plus the extension
+ * weeks for a certified illness.
+ * ASSUMPTION (to confirm with a labour lawyer): the 10 weeks count from the day of the birth
+ * included, and an extension for illness adds to them as it adds to the 14 weeks.
+ */
+export function postBirthLimitEnd(birthDate: string, extensionWeeks = 0): string {
+  return addDays(birthDate, 7 * (MATERNITY_POST_BIRTH_WEEKS + maternityExtension(extensionWeeks)) - 1);
+}
+
+/**
+ * The last day of the 6 weeks after the birth in which she can't be employed (art. 171), and so
+ * the day before her earliest return.
+ * ASSUMPTION (to confirm with a labour lawyer): counted like the 10 weeks, from the day of the
+ * birth included: born on 1 March, she can be back on 12 April.
+ */
+export function noWorkUntil(birthDate: string): string {
+  return addDays(birthDate, 7 * POST_BIRTH_NO_WORK_WEEKS - 1);
+}
+
+export type BirthCheck = {
+  /** The leave runs past the 10 weeks after the birth (art. 169 al. 3): the day it should end */
+  tooLongUntil: string | null;
+  /** The leave ends inside the 6 weeks after the birth (art. 171): her earliest return */
+  earliestReturn: string | null;
+  /** The end date that settles both, or null when nothing needs changing */
+  adjustedEnd: string | null;
+};
+
+/**
+ * What a recorded birth means for the end of the leave. Information only: HR decides.
+ * The 10-week limit doesn't apply when the birth came before the due date or the leave started
+ * late under a doctor's certificate (art. 169 al. 3).
+ * ASSUMPTION: with no due date on file, the birth isn't known to be early, so the limit applies.
+ */
+export function birthCheck(r: MaternityFacts): BirthCheck {
+  if (!r.birthDate) return { tooLongUntil: null, earliestReturn: null, adjustedEnd: null };
+  const early = !!r.dueDate && r.birthDate < r.dueDate;
+  const limit = postBirthLimitEnd(r.birthDate, r.extensionWeeks);
+  const tooLongUntil = !early && !lateCertifiedStart(r) && r.to > limit ? limit : null;
+  const lastNoWork = noWorkUntil(r.birthDate);
+  const earliestReturn = r.to < lastNoWork ? addDays(lastNoWork, 1) : null;
+  return { tooLongUntil, earliestReturn, adjustedEnd: tooLongUntil ?? (earliestReturn ? lastNoWork : null) };
+}
+
+/** Approved maternity leave covering `date`. */
+export function onMaternityLeave(
+  requests: Pick<LeaveRequest, "type" | "status" | "from" | "to">[],
+  date: string,
+): boolean {
+  return !!date && requests.some((r) => r.type === "Maternity" && r.status === "approved" && r.from <= date && r.to >= date);
+}
+
+/** `date` falls in the 6 weeks after a birth recorded on an approved maternity leave (art. 171). */
+export function inPostBirthWeeks(
+  requests: Pick<LeaveRequest, "type" | "status" | "birthDate">[],
+  date: string,
+): boolean {
+  return (
+    !!date &&
+    requests.some((r) => r.type === "Maternity" && r.status === "approved" && !!r.birthDate && r.birthDate <= date && date <= noWorkUntil(r.birthDate))
+  );
+}
+
+/**
+ * The breastfeeding period after her latest approved maternity leave that has ended: from her
+ * return (the day after the leave ends) to 15 months less a day later (art. 172). Null when no
+ * such leave has ended, or when `today` is past the period.
+ * ASSUMPTION: months are calendar months, like the trial; from 30 November, the period ends on
+ * the last day of February.
+ */
+export function breastfeedingPeriod(
+  requests: Pick<LeaveRequest, "type" | "status" | "to">[],
+  today: string,
+): { from: string; until: string } | null {
+  const ended = requests
+    .filter((r) => r.type === "Maternity" && r.status === "approved" && r.to < today)
+    .sort((a, b) => b.to.localeCompare(a.to))[0];
+  if (!ended) return null;
+  const from = addDays(ended.to, 1);
+  const until = lastDayAfterMonths(from, BREASTFEEDING_MONTHS);
+  return today <= until ? { from, until } : null;
+}
 
 /**
  * Women employees or apprentices under 22 get 2 extra working days per dependent child, and

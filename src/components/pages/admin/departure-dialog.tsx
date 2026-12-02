@@ -13,9 +13,18 @@ import { yearsOfService } from "@/lib/labour-code";
 import { formatDays, plural } from "@/lib/leave";
 import { formatMoney } from "@/lib/money";
 import { escapeHtml, frenchDate, openPrintable } from "@/lib/print";
-import type { Asset, DepartureReason, Employee } from "@/lib/types";
+import type { Asset, DepartureReason, Employee, LeaveRequest } from "@/lib/types";
 import { useAppStore } from "@/stores/app-store";
-import { allowedReason, departureReasons, EARLY_CDD_NOTE, END_OF_CONTRACT_PAYMENT, endOfContractPaymentDue, endsFixedTermEarly, reasonLabel } from "./departure-reasons";
+import {
+  allowedReason,
+  departureReasons,
+  EARLY_CDD_NOTE,
+  END_OF_CONTRACT_PAYMENT,
+  endOfContractPaymentDue,
+  endsFixedTermEarly,
+  maternityDepartureNotes,
+  reasonLabel,
+} from "./departure-reasons";
 
 export { DEPARTURE_REASONS } from "./departure-reasons";
 
@@ -28,6 +37,7 @@ export function DepartureDialog({
   employee: e,
   leaveLeft,
   assets,
+  leave = [],
   today,
   onClose,
 }: {
@@ -37,12 +47,15 @@ export function DepartureDialog({
   leaveLeft: number;
   /** What they still hold */
   assets: Asset[];
+  /** Their leave requests, for the maternity rules (art. 171) */
+  leave?: LeaveRequest[];
   today: string;
   onClose: () => void;
 }) {
   const record = useAppStore((s) => s.recordDeparture);
   const fixedTermEnding = !!e.contractEnd && e.contractEnd >= today;
-  const initial = { date: fixedTermEnding ? e.contractEnd! : today, reason: (fixedTermEnding ? "End of contract" : "Resignation") as DepartureReason, note: "" };
+  const initialDate = fixedTermEnding ? e.contractEnd! : today;
+  const initial = { date: initialDate, reason: allowedReason(e, initialDate, fixedTermEnding ? "End of contract" : "Resignation", leave), note: "" };
   const [draft, setDraft] = useState(initial);
   const [returnAssets, setReturnAssets] = useState(true);
   const [wasOpen, setWasOpen] = useState(open);
@@ -56,8 +69,9 @@ export function DepartureDialog({
 
   // Before its term, a CDD ends only by written agreement or for serious misconduct (art. 69)
   const early = endsFixedTermEarly(e, draft.date);
-  const reasons = departureReasons(e, draft.date);
-  const setDate = (date: string) => setDraft((d) => ({ ...d, date, reason: allowedReason(e, date, d.reason) }));
+  const reasons = departureReasons(e, draft.date, leave);
+  const maternityNotes = maternityDepartureNotes(leave, draft.date);
+  const setDate = (date: string) => setDraft((d) => ({ ...d, date, reason: allowedReason(e, date, d.reason, leave) }));
   const dateError = !draft.date ? "Pick their last day." : draft.date < e.startDate ? "Their last day can't be before they started." : null;
   const years = yearsOfService(e.startDate, draft.date || today);
   const days = Math.max(0, leaveLeft);
@@ -71,7 +85,7 @@ export function DepartureDialog({
           onSubmit={(ev) => {
             ev.preventDefault();
             if (dateError) return;
-            record(e.id, { date: draft.date, reason: allowedReason(e, draft.date, draft.reason), note: draft.note.trim() || undefined }, returnAssets);
+            record(e.id, { date: draft.date, reason: allowedReason(e, draft.date, draft.reason, leave), note: draft.note.trim() || undefined }, returnAssets);
             onClose();
           }}
         >
@@ -101,6 +115,11 @@ export function DepartureDialog({
               </Select>
             </Field>
             {early ? <p className="t-12 leading-[1.4] text-fg-2 sm:col-span-2">{EARLY_CDD_NOTE}</p> : null}
+            {maternityNotes.map((n) => (
+              <p key={n} className="t-12 leading-[1.4] text-fg sm:col-span-2">
+                {n}
+              </p>
+            ))}
             <Field label="Note" htmlFor="dep-note" hint="Optional · only HR sees it" className="sm:col-span-2">
               <Textarea id="dep-note" rows={2} value={draft.note} onChange={(ev) => setDraft((d) => ({ ...d, note: ev.target.value }))} />
             </Field>

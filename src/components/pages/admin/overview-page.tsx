@@ -28,7 +28,7 @@ export function AdminOverviewPage() {
       .sort((a, b) => a.from.localeCompare(b.from));
     const permanent = employees.filter((e) => e.contract === "CDI").length;
     const payroll = employees.reduce((n, e) => n + computePayslip(e).gross, 0);
-    return { pending, offToday, away, permanent, payroll, alerts: hrAlerts(employees, today) };
+    return { pending, offToday, away, permanent, payroll, alerts: hrAlerts(employees, today, 60, requests) };
   }, [requests, employees, today]);
 
   const departments = useMemo(() => departmentBreakdown(employees), [employees]);
@@ -166,7 +166,7 @@ export function AdminOverviewPage() {
                   {data.alerts.map((a) => {
                     const e = byId.get(a.employeeId);
                     if (!e) return null;
-                    const urgent = a.kind !== "anniversary";
+                    const urgent = a.kind !== "anniversary" && a.kind !== "breastfeeding-end";
                     return (
                       <li key={a.id}>
                         <Link

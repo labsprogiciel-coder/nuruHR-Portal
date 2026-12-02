@@ -8,7 +8,7 @@ export const DESIGN_DATE = "2026-11-10";
 /** Used only for server rendering; the browser swaps in the real date on hydration. */
 export const SERVER_TODAY = "2026-10-26";
 
-export const STATE_VERSION = 14;
+export const STATE_VERSION = 15;
 
 const h = (hours: number, minutes = 0) => hours * 60 + minutes;
 
@@ -480,7 +480,8 @@ function seedData(): AppState {
       teamReq("tr-6", "emp-mariam", "approved", "Annual leave", "2026-12-21", "2027-01-03", 11, "End-of-year holidays", "2026-09-15"),
       teamReq("tr-7", "emp-yacouba", "declined", "Sick", "2026-09-14", "2026-09-14", 1, "No medical certificate received", "2026-09-14"),
       teamReq("tr-8", "emp-boukary", "approved", "Annual leave", "2026-07-06", "2026-07-19", 14, "Summer holidays", "2026-06-01"),
-      teamReq("tr-9", "emp-salimata", "pending", "Maternity", "2027-01-11", "2027-04-18", 95, "Expected due date Feb 15 · 14 weeks", "2026-10-20"),
+      // Due Feb 15: starting Jan 11, 5 weeks before, is inside the 8-to-4-week window (art. 169)
+      { ...teamReq("tr-9", "emp-salimata", "pending", "Maternity", "2027-01-11", "2027-04-18", 95, "Expected due date Feb 15 · 14 weeks", "2026-10-20"), dueDate: "2027-02-15" },
       teamReq("tr-10", "emp-issouf", "approved", "Family event", "2026-05-12", "2026-05-13", 2, "Funeral in Koudougou", "2026-05-11"),
     ],
     payrollRuns: {

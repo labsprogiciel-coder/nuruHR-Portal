@@ -37,6 +37,14 @@ export type LeaveRequest = {
   submittedAt: string;
   /** Why it was declined, as HR wrote it for the employee */
   declineReason?: string;
+  /** Maternity only: the expected due date (art. 169). Requests saved before v15 have none. */
+  dueDate?: string;
+  /** Maternity only: a doctor's certificate allows a start up to 2 weeks before the due date (art. 169 al. 2) */
+  lateStartCertified?: boolean;
+  /** Maternity only: 0 to 3 extra weeks for a certified illness from the pregnancy or the birth (art. 169) */
+  extensionWeeks?: number;
+  /** Maternity only: the day the child was born, recorded by HR */
+  birthDate?: string;
 };
 
 export type Holiday = {
@@ -244,6 +252,8 @@ export type Employee = {
   allowances?: Partial<Record<AllowanceKind, number>>;
   /** How their salary is paid, and the number or account it goes to */
   payout?: { method: PayoutMethod; account: string };
+  /** How the breastfeeding breaks are taken, as agreed between the parties (art. 172) */
+  breastfeedingArrangement?: string;
 };
 
 export type PayoutMethod = "wave" | "orange-money" | "pi-spi" | "bank" | "cash";

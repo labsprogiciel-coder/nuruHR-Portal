@@ -9,7 +9,7 @@ import { placeholderDependents, withDerivedCounts } from "@/lib/family";
 import { createSeed, STATE_VERSION, withSeedPayouts } from "@/lib/seed";
 import { advanceSchedule, canReopenMonth, canValidateMonth, lastRepaymentMonth, repaidBefore, type Payslip } from "@/lib/payroll";
 import { freezeRuns, initialsOf, ME } from "@/lib/team";
-import { fixedTermCount, nextFixedTermFrom } from "@/lib/labour-code";
+import { fixedTermCount, maternityExtension, nextFixedTermFrom } from "@/lib/labour-code";
 import type {
   Asset,
   AppNotification,
@@ -46,7 +46,21 @@ export type RequestInput = {
   start: number;
   end: number;
   notes: string;
-};
+} & MaternityInput;
+
+/** What a maternity request adds (art. 169); ignored for other types. */
+export type MaternityInput = Pick<LeaveRequest, "dueDate" | "lateStartCertified" | "extensionWeeks">;
+
+/** The maternity fields to store on a request of `type`: only for maternity, and only those set. */
+export function maternityFields(type: LeaveType, input: MaternityInput): MaternityInput {
+  if (type !== "Maternity") return {};
+  const extensionWeeks = maternityExtension(input.extensionWeeks);
+  return {
+    ...(input.dueDate ? { dueDate: input.dueDate } : {}),
+    ...(input.lateStartCertified ? { lateStartCertified: true } : {}),
+    ...(extensionWeeks ? { extensionWeeks } : {}),
+  };
+}
 
 /** A family register entry as entered: status, dates and who declared it are set by the store. */
 export type DependentInput = Pick<Dependent, "employeeId" | "fullName" | "relationship" | "birthDate" | "countsForIuts" | "healthCover" | "proof" | "note">;
@@ -115,7 +129,9 @@ type Actions = {
    * staff without the app). Returns false, changing nothing, when the dates are empty or
    * clash with leave they already have.
    */
-  recordLeave: (employeeId: string, input: { type: LeaveType; from: string; to: string; notes: string }) => boolean;
+  recordLeave: (employeeId: string, input: { type: LeaveType; from: string; to: string; notes: string } & MaternityInput) => boolean;
+  /** HR records the birth on a maternity leave, or moves its last day (art. 169, 171). Works on anyone's request, the user's own included. */
+  updateMaternity: (id: string, patch: { birthDate?: string; to?: string }) => boolean;
   addHoliday: (date: string, name: string) => void;
   removeHoliday: (id: string) => void;
   // notifications
@@ -475,7 +491,11 @@ export const useAppStore = create<AppStore>()(
           end: input.allDay ? undefined : input.end,
           notes: input.notes.trim() || input.type,
           submittedAt: new Date().toISOString(),
+          ...maternityFields(input.type, input),
         };
+        // A birth HR already recorded stays with the request
+        const before = existingId ? get().requests.find((r) => r.id === existingId) : undefined;
+        if (req.type === "Maternity" && before?.type === "Maternity" && before.birthDate) req.birthDate = before.birthDate;
         set((s) => ({
           requests: existingId ? s.requests.map((r) => (r.id === existingId ? req : r)) : [req, ...s.requests],
           events: [...s.events.filter((e) => e.requestId !== req.id), ...eventsForRequest(req)],
@@ -571,12 +591,44 @@ export const useAppStore = create<AppStore>()(
           allDay: true,
           notes: input.notes.trim() || `${input.type} · recorded by HR`,
           submittedAt: new Date().toISOString(),
+          ...maternityFields(input.type, input),
         };
         // The signed-in person's own leave also shows on their calendar
         if (own) set((st) => ({ requests: [req, ...st.requests], events: [...st.events, ...eventsForRequest(req)] }));
         else set((st) => ({ teamRequests: [{ ...req, employeeId }, ...st.teamRequests] }));
         const name = own ? s.profile.name : employee.name;
         toast.success("Leave recorded", { description: `${name} · ${req.type} · ${whenLabel(req.from, req.to)}` });
+        return true;
+      },
+      updateMaternity: (id, patch) => {
+        const s = get();
+        const own = s.requests.find((r) => r.id === id);
+        const req = own ?? s.teamRequests.find((r) => r.id === id);
+        if (!req || req.type !== "Maternity") return false;
+        const to = patch.to ?? req.to;
+        if (to < req.from) return false;
+        const siblings = own ? s.requests : s.teamRequests.filter((r) => r.employeeId === (req as { employeeId?: string }).employeeId);
+        if (to !== req.to && overlappingRequest(siblings, { from: req.from, to, allDay: true }, id)) {
+          toast.error("Another leave overlaps the new dates");
+          return false;
+        }
+        const days = countedDays(req.type, req.from, to, s.holidays).length;
+        const next = {
+          ...req,
+          to,
+          days,
+          duration: durationLabel(days, 0),
+          ...(patch.birthDate !== undefined ? { birthDate: patch.birthDate || undefined } : {}),
+        };
+        if (own) {
+          set((st) => ({
+            requests: st.requests.map((r) => (r.id === id ? (next as LeaveRequest) : r)),
+            events: to === req.to ? st.events : [...st.events.filter((e) => e.requestId !== id), ...eventsForRequest(next as LeaveRequest)],
+          }));
+        } else {
+          set((st) => ({ teamRequests: st.teamRequests.map((r) => (r.id === id ? { ...r, ...next } : r)) }));
+        }
+        toast.success(patch.to && patch.to !== req.to ? "End date adjusted" : "Birth recorded", { description: `${req.type} · ${whenLabel(req.from, to)}` });
         return true;
       },
       validatePayroll: (month, lines) => {
@@ -952,6 +1004,10 @@ export const useAppStore = create<AppStore>()(
       // v14 adds fixed-term contract histories (art. 56–62) and the non-national work visa
       // (art. 63–66, 73). Each saved CDD gets one entry, its contract from the start date to its
       // contract end, not marked as signed; everyone else gets none. Nothing else changes.
+      // v15 adds the maternity rules (art. 169–172): an optional due date, late start under a
+      // doctor's certificate, extension weeks and birth date on maternity requests, and a
+      // breastfeeding arrangement on employees. Saved requests get none of them (the start window
+      // is only checked once a due date is set), and nothing else changes.
       migrate: (persisted, version) => {
         const next: Partial<AppState> = migrateBefore8(persisted as AppState, version);
         return migrateSaved(next, version);

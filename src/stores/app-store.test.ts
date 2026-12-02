@@ -194,9 +194,10 @@ describe("family register", () => {
     const migrate = useAppStore.persist.getOptions().migrate!;
     const migrated = migrate(structuredClone(saved), 11) as AppState;
     expect(migrated.version).toBe(STATE_VERSION);
-    // v13 (trial rules) and v14 (fixed-term histories) came after this test; the v11 → current
-    // path must still hold. The seed's CDD already has its history, so v14 adds nothing here.
-    expect(STATE_VERSION).toBe(14);
+    // v13 (trial rules), v14 (fixed-term histories) and v15 (maternity rules) came after this
+    // test; the v11 → current path must still hold. The seed's CDD already has its history, so v14
+    // adds nothing here, and v15 adds nothing to saved data.
+    expect(STATE_VERSION).toBe(15);
     expect(migrated.team.every((e) => e.sex === undefined && e.birthDate === undefined)).toBe(true);
     expect(migrated.team).toEqual(saved.team);
     expect(migrated.dependents).toEqual(saved.dependents);
@@ -369,5 +370,65 @@ describe("fixed-term contracts", () => {
     expect(ousmane().fixedTerms![0]).toMatchObject({ id: first.id, from: first.from, to: first.to, signedOn: "2025-11-10", documentName: "cdd.pdf" });
     expect(undo()).toBe("Employees");
     expect(ousmane().fixedTerms![0]).toEqual(first);
+  });
+});
+
+describe("maternity (art. 169–172)", () => {
+  const state = () => useAppStore.getState();
+  const salimata = () => state().teamRequests.find((r) => r.id === "tr-9")!;
+
+  it("loads a v14 save without due dates and changes nothing", () => {
+    const seed = createSeed();
+    // A v14 save: maternity requests without any of the new fields
+    const saved = {
+      ...seed,
+      version: 14,
+      teamRequests: seed.teamRequests.map((r) => {
+        const copy = { ...r };
+        delete copy.dueDate;
+        return copy;
+      }),
+    };
+    const migrate = useAppStore.persist.getOptions().migrate!;
+    const migrated = migrate(structuredClone(saved), 14) as AppState;
+    expect(migrated.version).toBe(STATE_VERSION);
+    expect(migrated.teamRequests).toEqual(saved.teamRequests);
+    expect(migrated.teamRequests.find((r) => r.id === "tr-9")!.dueDate).toBeUndefined();
+    expect(migrated.requests).toEqual(saved.requests);
+    expect(migrated.team).toEqual(saved.team);
+    expect(migrated.dependents).toEqual(saved.dependents);
+    expect(migrated.payrollRuns).toEqual(saved.payrollRuns);
+  });
+
+  it("seeds Salimata's leave with its due date, inside the start window", () => {
+    const tr9 = createSeed().teamRequests.find((r) => r.id === "tr-9")!;
+    expect(tr9).toMatchObject({ type: "Maternity", from: "2027-01-11", to: "2027-04-18", dueDate: "2027-02-15" });
+  });
+
+  it("records the birth and adjusts the end, with undo", () => {
+    useAppStore.setState(createSeed());
+    state().reviewRequest("tr-9", "approved");
+    // Born late: the leave ends inside the 6 weeks after the birth
+    expect(state().updateMaternity("tr-9", { birthDate: "2027-03-20" })).toBe(true);
+    expect(salimata()).toMatchObject({ birthDate: "2027-03-20", to: "2027-04-18" });
+    expect(state().updateMaternity("tr-9", { to: "2027-04-30" })).toBe(true);
+    // 110 calendar days, less the public holidays inside them
+    expect(salimata()).toMatchObject({ to: "2027-04-30", days: 107, duration: "107 days", birthDate: "2027-03-20" });
+    expect(undo()).toBe("Leave request");
+    expect(salimata().to).toBe("2027-04-18");
+    // Not for other leave types
+    expect(state().updateMaternity("tr-3", { birthDate: "2026-11-20" })).toBe(false);
+  });
+
+  it("keeps the maternity fields on maternity leave only", () => {
+    useAppStore.setState(createSeed());
+    const input = { from: "2027-03-01", to: "2027-06-13", notes: "", dueDate: "2027-04-05", lateStartCertified: true, extensionWeeks: 1 };
+    expect(state().recordLeave("emp-mariam", { ...input, type: "Maternity" })).toBe(true);
+    expect(state().teamRequests[0]).toMatchObject({ type: "Maternity", dueDate: "2027-04-05", lateStartCertified: true, extensionWeeks: 1 });
+    expect(state().recordLeave("emp-issouf", { ...input, type: "Annual leave" })).toBe(true);
+    const annual = state().teamRequests[0];
+    expect(annual.type).toBe("Annual leave");
+    expect(annual.dueDate).toBeUndefined();
+    expect(annual.extensionWeeks).toBeUndefined();
   });
 });
