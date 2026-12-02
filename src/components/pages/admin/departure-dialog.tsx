@@ -15,8 +15,9 @@ import { formatMoney } from "@/lib/money";
 import { escapeHtml, frenchDate, openPrintable } from "@/lib/print";
 import type { Asset, DepartureReason, Employee } from "@/lib/types";
 import { useAppStore } from "@/stores/app-store";
+import { allowedReason, departureReasons, EARLY_CDD_NOTE, END_OF_CONTRACT_PAYMENT, endOfContractPaymentDue, endsFixedTermEarly, reasonLabel } from "./departure-reasons";
 
-export const DEPARTURE_REASONS: DepartureReason[] = ["Resignation", "End of contract", "Dismissal", "Mutual agreement", "Retirement", "Other"];
+export { DEPARTURE_REASONS } from "./departure-reasons";
 
 /**
  * Record that someone is leaving: their last day, why, and what to settle. The leave payout is
@@ -53,6 +54,10 @@ export function DepartureDialog({
     }
   }
 
+  // Before its term, a CDD ends only by written agreement or for serious misconduct (art. 69)
+  const early = endsFixedTermEarly(e, draft.date);
+  const reasons = departureReasons(e, draft.date);
+  const setDate = (date: string) => setDraft((d) => ({ ...d, date, reason: allowedReason(e, date, d.reason) }));
   const dateError = !draft.date ? "Pick their last day." : draft.date < e.startDate ? "Their last day can't be before they started." : null;
   const years = yearsOfService(e.startDate, draft.date || today);
   const days = Math.max(0, leaveLeft);
@@ -66,7 +71,7 @@ export function DepartureDialog({
           onSubmit={(ev) => {
             ev.preventDefault();
             if (dateError) return;
-            record(e.id, { date: draft.date, reason: draft.reason, note: draft.note.trim() || undefined }, returnAssets);
+            record(e.id, { date: draft.date, reason: allowedReason(e, draft.date, draft.reason), note: draft.note.trim() || undefined }, returnAssets);
             onClose();
           }}
         >
@@ -79,7 +84,7 @@ export function DepartureDialog({
 
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Last day worked" htmlFor="dep-date" error={dateError}>
-              <Input id="dep-date" type="date" min={e.startDate} value={draft.date} onChange={(ev) => setDraft((d) => ({ ...d, date: ev.target.value }))} aria-invalid={!!dateError} />
+              <Input id="dep-date" type="date" min={e.startDate} value={draft.date} onChange={(ev) => setDate(ev.target.value)} aria-invalid={!!dateError} />
             </Field>
             <Field label="Reason" htmlFor="dep-reason">
               <Select value={draft.reason} onValueChange={(v) => setDraft((d) => ({ ...d, reason: v as DepartureReason }))}>
@@ -87,14 +92,15 @@ export function DepartureDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {DEPARTURE_REASONS.map((r) => (
+                  {reasons.map((r) => (
                     <SelectItem key={r} value={r}>
-                      {r}
+                      {reasonLabel(r, early)}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </Field>
+            {early ? <p className="t-12 leading-[1.4] text-fg-2 sm:col-span-2">{EARLY_CDD_NOTE}</p> : null}
             <Field label="Note" htmlFor="dep-note" hint="Optional · only HR sees it" className="sm:col-span-2">
               <Textarea id="dep-note" rows={2} value={draft.note} onChange={(ev) => setDraft((d) => ({ ...d, note: ev.target.value }))} />
             </Field>
@@ -126,6 +132,7 @@ export function DepartureDialog({
                 </div>
               </div>
             ) : null}
+            {endOfContractPaymentDue(e, draft) ? <p className="t-12 leading-[1.4] text-fg">{END_OF_CONTRACT_PAYMENT}</p> : null}
             <p className="t-12 leading-[1.4] text-fg-2">
               Check the final settlement (solde de tout compte) with your accountant: notice, severance and the exact leave pay depend on the contract and the
               Labour Code.

@@ -177,10 +177,11 @@ export function AdminOverviewPage() {
                           <span className="flex min-w-0 flex-1 flex-col gap-1.5">
                             <span className="t-14 truncate text-fg">{e.name}</span>
                             <span className={urgent ? "t-12 truncate text-danger" : "t-12 truncate text-fg-2"}>
-                              {a.label} · {formatShort(a.date)}
+                              {/* The contract-ended label already gives its date */}
+                              {a.kind === "contract-ended" ? a.label : `${a.label} · ${formatShort(a.date)}`}
                             </span>
                           </span>
-                          <span className="t-12 shrink-0 text-fg-2">{inDays(today, a.date)}</span>
+                          <span className="t-12 shrink-0 text-fg-2">{a.date < today ? "Overdue" : inDays(today, a.date)}</span>
                         </Link>
                       </li>
                     );

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { formatLong, formatShort, formatTimeRange } from "@/lib/dates";
-import { DEDUCTED, FAMILY_EVENT_DAYS } from "@/lib/labour-code";
+import { CDD_MAX_CONTRACTS, DEDUCTED, FAMILY_EVENT_DAYS, fixedTermAtLimit, fixedTermCount } from "@/lib/labour-code";
 import { formatDays, LEAVE_COLORS, type LeaveStats } from "@/lib/leave";
 import { allRequests, employeeLeaveStats, employees as withProfile, isCurrent } from "@/lib/team";
 import type { Employee, TeamRequest } from "@/lib/types";
@@ -57,19 +57,31 @@ export function EmployeeAvatar({ employee, className }: { employee: Pick<Employe
   );
 }
 
-/** CDI / CDD / Apprentice / Intern, with the end date when the contract has one. */
-export function ContractBadge({ employee, className }: { employee: Pick<Employee, "contract" | "contractEnd">; className?: string }) {
+/**
+ * CDI / CDD / Apprentice / Intern, with the end date when the contract has one. A CDD reads
+ * "Fixed-term · 2/3" (contracts counted under art. 59), amber once one more would pass the limit.
+ */
+export function ContractBadge({ employee, className }: { employee: Pick<Employee, "contract" | "contractEnd" | "fixedTerms">; className?: string }) {
+  const cdd = employee.contract === "CDD";
+  const atLimit = cdd && fixedTermAtLimit(employee.fixedTerms);
+  const count = fixedTermCount(employee.fixedTerms);
+  const amber = cdd ? atLimit : employee.contract !== "CDI";
   return (
     <span
+      title={
+        !atLimit
+          ? undefined
+          : count.contracts >= CDD_MAX_CONTRACTS
+            ? "Another fixed-term contract or renewal would make it permanent (art. 59)"
+            : "Another renewal would make it permanent (art. 59)"
+      }
       className={cn(
         "t-12 inline-flex h-[22px] shrink-0 items-center gap-1 rounded-[6px] border px-1.5 whitespace-nowrap",
-        employee.contract === "CDI"
-          ? "border-hairline bg-app text-fg-2"
-          : "border-[var(--status-warning-border)] bg-[var(--status-warning-tint)] text-[var(--status-warning)]",
+        amber ? "border-[var(--status-warning-border)] bg-[var(--status-warning-tint)] text-[var(--status-warning)]" : "border-hairline bg-app text-fg-2",
         className,
       )}
     >
-      {employee.contract}
+      {cdd ? `Fixed-term · ${count.contracts}/${CDD_MAX_CONTRACTS}` : employee.contract}
       {employee.contractEnd ? <span className="opacity-80">· until {formatShort(employee.contractEnd)}</span> : null}
     </span>
   );

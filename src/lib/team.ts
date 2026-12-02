@@ -1,5 +1,5 @@
-import { addDays, daysInMonth, diffDays } from "./dates";
-import { dependentChildCount, yearsOfService } from "./labour-code";
+import { addDays, daysInMonth, diffDays, formatShort } from "./dates";
+import { dependentChildCount, visaRenewalDue, yearsOfService } from "./labour-code";
 import { computeLeaveStats, type LeaveStats } from "./leave";
 import { computePayslip } from "./payroll";
 import type { AppState, Employee, PayrollRun, TeamRequest } from "./types";
@@ -173,22 +173,52 @@ export type HrAlert = {
   id: string;
   employeeId: string;
   date: string;
-  kind: "contract-end" | "trial-end" | "anniversary" | "departure";
+  kind: "contract-end" | "contract-ended" | "trial-end" | "visa-renewal" | "anniversary" | "departure";
   label: string;
 };
 
-/** Contract ends, trial periods ending and work anniversaries in the next `withinDays`. */
+/**
+ * Whether a CDD's end has passed while the person is still employed (no departure on or before
+ * that day): going on working makes it permanent (art. 59). Like trialStatus, nothing here
+ * changes the contract type: that's HR's call.
+ */
+export function fixedTermOverrun(e: Pick<Employee, "contract" | "contractEnd" | "departure">, today: string): boolean {
+  return e.contract === "CDD" && !!e.contractEnd && e.contractEnd < today && !(e.departure && e.departure.date <= e.contractEnd);
+}
+
+/**
+ * Contract ends, trial periods ending, work visas due and work anniversaries in the next
+ * `withinDays`; also fixed-term contracts that have already ended while the person kept working.
+ */
 export function hrAlerts(list: Employee[], today: string, withinDays = 60): HrAlert[] {
   const until = addDays(today, withinDays);
   const soon = (d?: string): d is string => !!d && d >= today && d <= until;
   const alerts: HrAlert[] = [];
   for (const e of list) {
+    // Shown even when they're leaving soon: a departure after the end still means they worked past it
+    if (fixedTermOverrun(e, today)) {
+      alerts.push({
+        id: `${e.id}-ended`,
+        employeeId: e.id,
+        date: e.contractEnd!,
+        kind: "contract-ended",
+        label: `Contract ended ${formatShort(e.contractEnd!)} · still working means permanent (art. 59)`,
+      });
+    }
+    // A non-national's permanent contract needs its visa renewed every two years (art. 73)
+    if (e.contract === "CDI" && e.nonNational && e.workVisaOn) {
+      const due = visaRenewalDue(e.workVisaOn);
+      if (due <= until) alerts.push({ id: `${e.id}-visa`, employeeId: e.id, date: due, kind: "visa-renewal", label: "Work visa renewal due (art. 73)" });
+    }
+    // A departure coming up stands in for the other alerts, the contract end among them
     if (soon(e.departure?.date)) {
       alerts.push({ id: `${e.id}-leaving`, employeeId: e.id, date: e.departure.date, kind: "departure", label: `Last day · ${e.departure.reason.toLowerCase()}` });
       continue;
     }
     if (soon(e.contractEnd)) {
-      alerts.push({ id: `${e.id}-end`, employeeId: e.id, date: e.contractEnd, kind: "contract-end", label: `${e.contract} ends` });
+      // A CDD can only go on in writing: a renewal (art. 59, 62), or it ends
+      const label = e.contract === "CDD" ? "Contract ends · renew in writing or end it (art. 59, 62)" : `${e.contract} ends`;
+      alerts.push({ id: `${e.id}-end`, employeeId: e.id, date: e.contractEnd, kind: "contract-end", label });
     }
     // Working on past the trial without a written renewal makes the contract permanent (art. 51)
     if (soon(e.trialEnd) && trialStatus(e, today) === "running") {

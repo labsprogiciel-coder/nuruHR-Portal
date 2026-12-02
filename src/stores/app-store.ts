@@ -9,6 +9,7 @@ import { placeholderDependents, withDerivedCounts } from "@/lib/family";
 import { createSeed, STATE_VERSION, withSeedPayouts } from "@/lib/seed";
 import { advanceSchedule, canReopenMonth, canValidateMonth, lastRepaymentMonth, repaidBefore, type Payslip } from "@/lib/payroll";
 import { freezeRuns, initialsOf, ME } from "@/lib/team";
+import { fixedTermCount, nextFixedTermFrom } from "@/lib/labour-code";
 import type {
   Asset,
   AppNotification,
@@ -20,6 +21,7 @@ import type {
   Dependent,
   DocumentFile,
   Employee,
+  FixedTermContract,
   Invoice,
   LeaveRequest,
   LeaveStatus,
@@ -92,6 +94,10 @@ type Actions = {
   updateEmployee: (id: string, patch: Partial<Omit<Employee, "id" | "initials" | "departure" | "dependents">>) => void;
   /** HR: record that someone is leaving; `returnAssets` takes back what they hold. */
   recordDeparture: (id: string, departure: Omit<Departure, "recordedAt">, returnAssets: boolean) => void;
+  /** HR: record a fixed-term contract or renewal (art. 59); the contract end follows the latest. */
+  addFixedTerm: (employeeId: string, entry: Omit<FixedTermContract, "id">) => void;
+  /** HR: record when an entry was signed, its document or its exemption, after the fact. */
+  updateFixedTerm: (employeeId: string, entryId: string, patch: Pick<FixedTermContract, "signedOn" | "documentName" | "exemption" | "exemptionNote">) => void;
   cancelDeparture: (id: string) => void;
 
   // Family register. Every change recomputes `Employee.dependents` (the IUTS count) from it.
@@ -180,9 +186,40 @@ function eventsForRequest(req: LeaveRequest): CalEvent[] {
   }));
 }
 
+/**
+ * Keeps a fixed-term employee's history and contract end in step: a CDD with no history gets its
+ * first contract (start date to contract end, not marked as signed), and its contract end is the
+ * `to` of the latest entry. When the start date moves, a first contract that began on it moves
+ * too. Other contracts keep their history as it is (someone moved to a CDI keeps their CDDs);
+ * moving them back to a CDD with an end date adds a new contract from today.
+ */
+export function withFixedTerms(e: Employee, before?: Employee): Employee {
+  if (e.contract !== "CDD") return e;
+  let entries = e.fixedTerms ?? [];
+  if (!entries.length) {
+    entries = [{ id: uid("ft"), kind: "contract", from: e.startDate, to: e.contractEnd }];
+  } else if (before && before.startDate !== e.startDate && entries[0].from === before.startDate) {
+    entries = [{ ...entries[0], from: e.startDate }, ...entries.slice(1)];
+  }
+  // Back on a CDD from another contract type: the end given starts a new contract, rather than
+  // reusing the end of the old history. Not past the art. 59 limits, though: that one is recorded
+  // with its exemption from the Contract tab instead
+  if (before && before.contract !== "CDD" && before.fixedTerms?.length && e.contractEnd && !fixedTermCount([...entries, { kind: "contract" }]).overLimit) {
+    entries = [...entries, { id: uid("ft"), kind: "contract", from: nextFixedTermFrom(entries, toKey(new Date())), to: e.contractEnd }];
+  }
+  return { ...e, fixedTerms: entries, contractEnd: entries[entries.length - 1].to };
+}
+
+/** v14: every saved CDD gets its contract as the first entry of its history, not marked as signed. */
+const withFirstFixedTerm = (team: Employee[]) =>
+  team.map((e) =>
+    e.contract !== "CDD" || e.fixedTerms ? e : { ...e, fixedTerms: [{ id: `ft-${e.id}-1`, kind: "contract" as const, from: e.startDate, to: e.contractEnd }] },
+  );
+
 /** Fills in what v8 and later added to saved data (see `migrate` below). Exported for tests. */
 export function migrateSaved(next: Partial<AppState>, version: number): AppState {
-  const saved = version < 10 ? withSeedPayouts(next.team ?? []) : (next.team ?? []);
+  const payouts = version < 10 ? withSeedPayouts(next.team ?? []) : (next.team ?? []);
+  const saved = version < 14 ? withFirstFixedTerm(payouts) : payouts;
   const dependents = next.dependents ?? placeholderDependents(saved, new Date().toISOString());
   const team = withDerivedCounts(saved, dependents);
   return {
@@ -651,7 +688,7 @@ export const useAppStore = create<AppStore>()(
         })),
       addEmployee: (e) => {
         const id = uid("emp");
-        set((s) => ({ team: [...s.team, { ...e, id, initials: initialsOf(e.name), dependents: 0 }] }));
+        set((s) => ({ team: [...s.team, withFixedTerms({ ...e, id, initials: initialsOf(e.name), dependents: 0 })] }));
         toast.success(`${e.name} added`, { description: `${e.jobTitle} · starts ${formatShort(e.startDate)}` });
         return id;
       },
@@ -659,7 +696,8 @@ export const useAppStore = create<AppStore>()(
         const e = get().team.find((x) => x.id === id);
         if (!e) return;
         // The dependent count is derived from the family register, never edited here
-        const next = { ...e, ...patch, initials: patch.name ? initialsOf(patch.name) : e.initials, dependents: e.dependents };
+        // A CDD's contract end follows its history (see withFixedTerms)
+        const next = withFixedTerms({ ...e, ...patch, initials: patch.name ? initialsOf(patch.name) : e.initials, dependents: e.dependents }, e);
         set((s) => {
           const team = s.team.map((x) => (x.id === id ? next : x));
           if (id !== ME) return { team };
@@ -684,6 +722,26 @@ export const useAppStore = create<AppStore>()(
         }));
         const back = returnAssets && held.length ? ` · ${held.length} ${held.length === 1 ? "item" : "items"} back in stock` : "";
         toast.success("Departure recorded", { description: `${e.name} · last day ${formatShort(departure.date)}${back}` });
+      },
+      addFixedTerm: (employeeId, entry) => {
+        const e = get().team.find((x) => x.id === employeeId);
+        // Only a fixed-term employee has a history to add to; the contract type is HR's call
+        if (!e || e.contract !== "CDD" || !entry.from) return;
+        const added: FixedTermContract = { ...entry, id: uid("ft") };
+        const fixedTerms = [...(e.fixedTerms ?? []), added].sort((a, b) => a.from.localeCompare(b.from));
+        const next = withFixedTerms({ ...e, fixedTerms });
+        set((s) => ({ team: s.team.map((x) => (x.id === employeeId ? next : x)) }));
+        const name = employeeId === ME ? get().profile.name : e.name;
+        toast.success(entry.kind === "renewal" ? "Renewal recorded" : "Contract recorded", {
+          description: `${name} · ${next.contractEnd ? `until ${formatShort(next.contractEnd)}` : "end not fixed"}`,
+        });
+      },
+      updateFixedTerm: (employeeId, entryId, patch) => {
+        const e = get().team.find((x) => x.id === employeeId);
+        if (!e?.fixedTerms?.some((x) => x.id === entryId)) return;
+        const fixedTerms = e.fixedTerms.map((x) => (x.id === entryId ? { ...x, ...patch } : x));
+        set((s) => ({ team: s.team.map((x) => (x.id === employeeId ? { ...x, fixedTerms } : x)) }));
+        toast.success("Contract updated", { description: employeeId === ME ? get().profile.name : e.name });
       },
       cancelDeparture: (id) => {
         const e = get().team.find((x) => x.id === id);
@@ -891,6 +949,9 @@ export const useAppStore = create<AppStore>()(
       // art. 182). Saved employees get neither, so the bonus doesn't apply and balances stay put.
       // v13 adds the trial rules (art. 48–52): an optional category, written renewal and extension
       // on employees. Saved employees get none of them, and nothing else changes.
+      // v14 adds fixed-term contract histories (art. 56–62) and the non-national work visa
+      // (art. 63–66, 73). Each saved CDD gets one entry, its contract from the start date to its
+      // contract end, not marked as signed; everyone else gets none. Nothing else changes.
       migrate: (persisted, version) => {
         const next: Partial<AppState> = migrateBefore8(persisted as AppState, version);
         return migrateSaved(next, version);

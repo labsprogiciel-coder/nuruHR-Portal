@@ -39,7 +39,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatLong, monthName } from "@/lib/dates";
 import { ageLabel } from "@/lib/family";
-import { seniorityBonusDays, yearsOfService } from "@/lib/labour-code";
+import { seniorityBonusDays, visaRenewalDue, yearsOfService } from "@/lib/labour-code";
 import { entitlementBonuses, formatDays, plural } from "@/lib/leave";
 import { formatMoney } from "@/lib/money";
 import { ALLOWANCES, computePayslip, normalizeSlip } from "@/lib/payroll";
@@ -56,6 +56,7 @@ import { AssetActions } from "./assets-page";
 import { DepartureDialog, printWorkCertificate } from "./departure-dialog";
 import { EmployeeDialog, sexLabel } from "./employee-dialog";
 import { categoryLabel } from "./employee-trial";
+import { ContractTab } from "./contract-tab";
 import { FamilyCard, iutsSummary } from "./family";
 import { PayoutName } from "./payout-logo";
 import { ApprovalRow, ContractBadge, EmployeeAvatar, FieldList, useTeam } from "./shared";
@@ -64,6 +65,7 @@ const TABS = [
   { value: "info", label: "Info" },
   { value: "contact", label: "Contact" },
   { value: "family", label: "Family" },
+  { value: "contract", label: "Contract" },
   { value: "pay", label: "Pay" },
   { value: "equipment", label: "Equipment" },
   { value: "benefits", label: "Benefits" },
@@ -72,7 +74,7 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]["value"];
 
-// A link can open a section directly, e.g. /admin/employees/emp-me#family
+// A link can open a section directly, e.g. /admin/employees/emp-me#family or #contract
 const subscribeHash = (onChange: () => void) => {
   window.addEventListener("hashchange", onChange);
   return () => window.removeEventListener("hashchange", onChange);
@@ -86,6 +88,16 @@ const hashTab = (): Tab | null => {
 function trialSummary(end: string, status: "running" | "ended", e: Pick<Employee, "trialRenewedOn" | "trialExtensionDays">) {
   const extras = [e.trialRenewedOn ? "renewed once" : null, e.trialExtensionDays ? `extended ${e.trialExtensionDays} days` : null].filter(Boolean);
   return [`${status === "running" ? "Ends" : "Ended"} ${formatLong(end)}`, ...extras].join(" · ");
+}
+
+/** Non-nationals: when the work visa was obtained, and what the Code asks of it (art. 63–66, 73). */
+function visaSummary(e: Pick<Employee, "contract" | "startDate" | "workVisaOn">) {
+  if (!e.workVisaOn) return e.contract === "CDD" ? "Not on file · needed before work starts (art. 63-65)" : "Not on file";
+  if (e.contract === "CDD") {
+    return e.workVisaOn > e.startDate ? `${formatLong(e.workVisaOn)} · after the start date (art. 63-65)` : `Obtained ${formatLong(e.workVisaOn)}`;
+  }
+  if (e.contract === "CDI") return `Obtained ${formatLong(e.workVisaOn)} · renew by ${formatLong(visaRenewalDue(e.workVisaOn))} (art. 73)`;
+  return `Obtained ${formatLong(e.workVisaOn)}`;
 }
 
 export function EmployeePage({ id }: { id: string }) {
@@ -272,9 +284,10 @@ export function EmployeePage({ id }: { id: string }) {
               <CardHeader title="Contract" description="Under the Burkina Faso Labour Code" actions={<ContractBadge employee={e} />} />
               <FieldList
                 rows={[
-                  ["Contract", e.contract === "CDI" ? "Permanent (CDI)" : e.contractEnd ? `${e.contract} until ${formatLong(e.contractEnd)} · ${inDays(today, e.contractEnd).toLowerCase()}` : e.contract],
+                  ["Contract", e.contract === "CDI" ? "Permanent (CDI)" : e.contractEnd ? `${e.contract} until ${formatLong(e.contractEnd)} · ${e.contractEnd < today ? "ended" : inDays(today, e.contractEnd).toLowerCase()}` : e.contract],
                   ["Start date", `${formatLong(e.startDate)} · ${years ? plural(years, "year", "years") : "less than a year"}`],
                   ...(e.trialEnd && trial ? ([["Trial period", trialSummary(e.trialEnd, trial, e)]] as [string, string][]) : []),
+                  ...(e.nonNational ? ([["Work visa", visaSummary(e)]] as [string, string][]) : []),
                   ["CNSS number", <span key="cnss" className="font-mono text-[13px]">{e.cnssNumber || "Not issued yet"}</span>],
                   [
                     "Dependents",
@@ -312,6 +325,10 @@ export function EmployeePage({ id }: { id: string }) {
 
           <TabsContent value="family">
             <FamilyCard employee={e} canEdit={!left} />
+          </TabsContent>
+
+          <TabsContent value="contract">
+            <ContractTab employee={e} today={today} canEdit={!left} />
           </TabsContent>
 
           <TabsContent value="pay" className="grid items-start gap-4 md:gap-5 xl:grid-cols-2">

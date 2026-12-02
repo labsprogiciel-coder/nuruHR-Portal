@@ -194,8 +194,9 @@ describe("family register", () => {
     const migrate = useAppStore.persist.getOptions().migrate!;
     const migrated = migrate(structuredClone(saved), 11) as AppState;
     expect(migrated.version).toBe(STATE_VERSION);
-    // v13 (trial rules) came after this test; the v11 → current path must still hold
-    expect(STATE_VERSION).toBe(13);
+    // v13 (trial rules) and v14 (fixed-term histories) came after this test; the v11 → current
+    // path must still hold. The seed's CDD already has its history, so v14 adds nothing here.
+    expect(STATE_VERSION).toBe(14);
     expect(migrated.team.every((e) => e.sex === undefined && e.birthDate === undefined)).toBe(true);
     expect(migrated.team).toEqual(saved.team);
     expect(migrated.dependents).toEqual(saved.dependents);
@@ -229,6 +230,34 @@ describe("family register", () => {
     expect(migrated.dependents).toEqual(saved.dependents);
     expect(migrated.payrollRuns).toEqual(saved.payrollRuns);
     expect(migrated.teamRequests).toEqual(saved.teamRequests);
+  });
+
+  it("loads a v13 save without fixed-term histories: each CDD gets its contract, unsigned", () => {
+    const seed = createSeed();
+    // A v13 save: no histories, no visas
+    const saved = { ...seed, version: 13, team: seed.team.map((e) => {
+        const copy = { ...e };
+        delete copy.fixedTerms;
+        delete copy.nonNational;
+        delete copy.workVisaOn;
+        return copy;
+      }) };
+    const migrate = useAppStore.persist.getOptions().migrate!;
+    const migrated = migrate(structuredClone(saved), 13) as AppState;
+    expect(migrated.version).toBe(STATE_VERSION);
+    const ousmane = migrated.team.find((e) => e.id === "emp-ousmane")!;
+    expect(ousmane.fixedTerms).toEqual([{ id: "ft-emp-ousmane-1", kind: "contract", from: "2025-11-17", to: "2026-12-31" }]);
+    expect(ousmane.contractEnd).toBe("2026-12-31");
+    // Nobody else gets a history, and apart from it nothing changes
+    expect(migrated.team.filter((e) => e.fixedTerms).map((e) => e.id)).toEqual(["emp-ousmane"]);
+    expect(migrated.team.map((e) => ({ ...e, fixedTerms: undefined }))).toEqual(saved.team.map((e) => ({ ...e, fixedTerms: undefined })));
+    expect(migrated.team.every((e) => e.nonNational === undefined && e.workVisaOn === undefined)).toBe(true);
+    expect(migrated.dependents).toEqual(saved.dependents);
+    expect(migrated.payrollRuns).toEqual(saved.payrollRuns);
+    expect(migrated.teamRequests).toEqual(saved.teamRequests);
+    for (const e of migrated.team) expect(computePayslip(e)).toEqual(computePayslip(saved.team.find((x) => x.id === e.id)!));
+    // A save already on v14 is left alone
+    expect(migrateSaved(structuredClone(saved), 14).team.some((e) => e.fixedTerms)).toBe(false);
   });
 
   it("updates the count and the payslip's family reduction on approve, reject and remove", () => {
@@ -274,5 +303,71 @@ describe("family register", () => {
     // Editing the employee file never changes the derived count
     state().updateEmployee("emp-ousmane", { jobTitle: "Senior Sales Representative" });
     expect(state().team.find((e) => e.id === "emp-ousmane")!.dependents).toBe(before + 1);
+  });
+});
+
+describe("fixed-term contracts", () => {
+  const state = () => useAppStore.getState();
+  const ousmane = () => state().team.find((e) => e.id === "emp-ousmane")!;
+
+  it("records a renewal and moves the contract end with it", () => {
+    useAppStore.setState(createSeed());
+    state().addFixedTerm("emp-ousmane", { kind: "renewal", from: "2027-01-01", to: "2027-06-30", signedOn: "2026-12-15" });
+    expect(ousmane().fixedTerms).toHaveLength(4);
+    expect(ousmane().fixedTerms!.at(-1)).toMatchObject({ kind: "renewal", from: "2027-01-01", to: "2027-06-30" });
+    expect(ousmane().contractEnd).toBe("2027-06-30");
+    // An end not fixed in advance leaves no contract end
+    state().addFixedTerm("emp-ousmane", { kind: "contract", from: "2027-07-01", exemption: "replacement" });
+    expect(ousmane().contractEnd).toBeUndefined();
+    expect(undo()).toBe("Employees");
+    expect(ousmane().contractEnd).toBe("2027-06-30");
+    // Only a CDD has a history to add to
+    state().addFixedTerm("emp-boukary", { kind: "contract", from: "2027-01-01", to: "2027-06-30" });
+    expect(state().team.find((e) => e.id === "emp-boukary")!.fixedTerms).toBeUndefined();
+  });
+
+  it("gives a new or converted CDD its first contract, and keeps the end derived", () => {
+    useAppStore.setState(createSeed());
+    state().updateEmployee("emp-boukary", { contract: "CDD", contractEnd: "2027-06-30" });
+    const boukary = () => state().team.find((e) => e.id === "emp-boukary")!;
+    expect(boukary().fixedTerms).toEqual([{ id: expect.any(String), kind: "contract", from: "2021-06-14", to: "2027-06-30" }]);
+    // The contract end can't drift from the history
+    state().updateEmployee("emp-boukary", { contractEnd: "2028-01-01" });
+    expect(boukary().contractEnd).toBe("2027-06-30");
+    // Moving the start date moves a first contract that began on it
+    state().updateEmployee("emp-boukary", { startDate: "2021-07-01" });
+    expect(boukary().fixedTerms![0].from).toBe("2021-07-01");
+    const id = state().addEmployee({ ...boukary(), name: "Awa Sanou", contract: "CDD", startDate: "2027-01-04", contractEnd: "2027-12-31", fixedTerms: undefined });
+    expect(state().team.find((e) => e.id === id)!.fixedTerms).toMatchObject([{ kind: "contract", from: "2027-01-04", to: "2027-12-31" }]);
+  });
+
+  it("starts a new contract when someone goes back to a CDD, instead of reusing the old end", () => {
+    useAppStore.setState(createSeed());
+    const before = ousmane().fixedTerms!;
+    state().updateEmployee("emp-ousmane", { contract: "CDI", contractEnd: undefined });
+    expect(ousmane().fixedTerms).toEqual(before);
+    state().updateEmployee("emp-ousmane", { contract: "CDD", contractEnd: "2099-06-30" });
+    expect(ousmane().fixedTerms).toHaveLength(before.length + 1);
+    expect(ousmane().fixedTerms!.at(-1)).toMatchObject({ kind: "contract", to: "2099-06-30" });
+    expect(ousmane().contractEnd).toBe("2099-06-30");
+  });
+
+  it("doesn't add a counted contract past the art. 59 limits when someone goes back to a CDD", () => {
+    useAppStore.setState(createSeed());
+    const base = ousmane().fixedTerms!;
+    const three = [0, 1, 2].map((i) => ({ ...base[0], id: `ft-limit-${i}`, kind: "contract" as const, exemption: undefined, from: `202${i}-01-01`, to: `202${i}-06-30` }));
+    useAppStore.setState({ team: state().team.map((e) => (e.id === "emp-ousmane" ? { ...e, contract: "CDI", contractEnd: undefined, fixedTerms: three } : e)) });
+    state().updateEmployee("emp-ousmane", { contract: "CDD", contractEnd: "2099-06-30" });
+    expect(ousmane().fixedTerms).toEqual(three);
+    expect(ousmane().contractEnd).toBe("2022-06-30");
+  });
+
+  it("records a signature or document on a saved entry, with undo", () => {
+    useAppStore.setState(createSeed());
+    const first = ousmane().fixedTerms![0];
+    state().updateFixedTerm("emp-ousmane", first.id, { signedOn: "2025-11-10", documentName: "cdd.pdf", exemption: undefined, exemptionNote: undefined });
+    expect(ousmane().fixedTerms![0]).toMatchObject({ id: first.id, from: first.from, to: first.to, signedOn: "2025-11-10", documentName: "cdd.pdf" });
+    expect(undo()).toBe("Employees");
+    expect(ousmane().fixedTerms![0]).toEqual(first);
   });
 });

@@ -165,6 +165,30 @@ export type ContractType = "CDI" | "CDD" | "Apprentice" | "Intern";
 export type TrialCategory = "hourly" | "staff" | "supervisor";
 
 /**
+ * The cases art. 60 takes out of the art. 59 limits: a job of one day or less paid by the hour or
+ * day; extra staff for a temporary rise in activity; replacing a worker whose contract is
+ * suspended (art. 109); seasonal work; sectors where permanent contracts aren't usual.
+ */
+export type FixedTermExemption = "one-day" | "activity-peak" | "replacement" | "seasonal" | "sector";
+
+/** One fixed-term contract (CDD) with this employer, or a renewal or extension of one (art. 59). */
+export type FixedTermContract = {
+  id: string;
+  kind: "contract" | "renewal";
+  /** First day, YYYY-MM-DD */
+  from: string;
+  /** Last day; undefined when the end isn't fixed in advance (art. 56, the art. 61 exception) */
+  to?: string;
+  /** The day it was signed: a CDD, renewal or extension must be in writing (art. 62) */
+  signedOn?: string;
+  /** The signed document, by file name only */
+  documentName?: string;
+  /** Not counted toward the art. 59 limits (art. 60) */
+  exemption?: FixedTermExemption;
+  exemptionNote?: string;
+};
+
+/**
  * An employee's HR file, as the admin sees it. The signed-in user is the employee with id
  * "emp-me": their identity comes from `profile` and their requests from `requests`.
  */
@@ -180,8 +204,17 @@ export type Employee = {
   location: string;
   startDate: string;
   contract: ContractType;
-  /** CDD, apprentice and intern contracts end on this date */
+  /**
+   * CDD, apprentice and intern contracts end on this date. For a CDD it is the `to` of the latest
+   * entry in `fixedTerms`; the store keeps the two in step, so don't set it apart from them.
+   */
   contractEnd?: string;
+  /** Fixed-term contracts and renewals with this employer, oldest first (art. 56–62) */
+  fixedTerms?: FixedTermContract[];
+  /** Not a national: the contract needs the labour inspectorate's visa (art. 63–66, 73) */
+  nonNational?: boolean;
+  /** The day the work visa was obtained (visa du contrat) */
+  workVisaOn?: string;
   /** Last day of the trial period (période d'essai) */
   trialEnd?: string;
   /** Sets the longest trial allowed (art. 49); see labour-code.ts */
@@ -243,7 +276,14 @@ export type Advance = {
   note?: string;
 };
 
-export type DepartureReason = "Resignation" | "End of contract" | "Dismissal" | "Mutual agreement" | "Retirement" | "Other";
+export type DepartureReason =
+  | "Resignation"
+  | "End of contract"
+  | "Dismissal"
+  | "Serious misconduct"
+  | "Mutual agreement"
+  | "Retirement"
+  | "Other";
 
 export type Departure = {
   /** Last day worked (YYYY-MM-DD); from the next day they count as a former employee */

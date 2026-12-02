@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  CDD_MAX_MONTHS,
+  currentRun,
   dependentChildCount,
+  fixedTermAtLimit,
+  fixedTermCount,
+  fixedTermLastDay,
+  fixedTermLengthProblem,
+  monthsSpan,
+  runMonths,
+  visaRenewalDue,
   latestTrialEnd,
   TRIAL_DAYS_HOURLY,
   trialLastDay,
@@ -9,7 +18,7 @@ import {
   YOUNG_MOTHER_DAYS_PER_CHILD,
   youngMotherBonusDays,
 } from "./labour-code";
-import type { Dependent } from "./types";
+import type { Dependent, FixedTermExemption } from "./types";
 
 const child = (d: Partial<Dependent>) => ({ employeeId: "emp-a", relationship: "child" as const, status: "approved" as const, ...d });
 
@@ -100,5 +109,81 @@ describe("trial period (art. 49 and 50)", () => {
     expect(latestTrialEnd("2027-02-01", "staff", { extensionDays: 60 })).toBe("2027-03-28");
     expect(latestTrialEnd("2027-02-01", "hourly", { extensionDays: 30 })).toBe("2027-02-16");
     expect(latestTrialEnd("2027-02-01", "staff", { extensionDays: -5 })).toBe("2027-02-28");
+  });
+});
+
+describe("fixed-term contracts (art. 59–61)", () => {
+  const c = (kind: "contract" | "renewal", exemption?: FixedTermExemption) => ({ kind, exemption });
+
+  it("counts a renewal as a renewal and as a contract", () => {
+    expect(fixedTermCount([])).toEqual({ contracts: 0, renewals: 0, overLimit: false });
+    expect(fixedTermCount(undefined)).toEqual({ contracts: 0, renewals: 0, overLimit: false });
+    expect(fixedTermCount([c("contract"), c("renewal")])).toEqual({ contracts: 2, renewals: 1, overLimit: false });
+    expect(fixedTermCount([c("contract"), c("renewal"), c("renewal")])).toEqual({ contracts: 3, renewals: 2, overLimit: false });
+    // A fourth contract, or a third renewal, is past the limit
+    expect(fixedTermCount([c("contract"), c("contract"), c("contract"), c("contract")]).overLimit).toBe(true);
+    expect(fixedTermCount([c("contract"), c("renewal"), c("renewal"), c("renewal")])).toEqual({ contracts: 4, renewals: 3, overLimit: true });
+    // Three renewals alone pass both limits' renewal side
+    expect(fixedTermCount([c("renewal"), c("renewal"), c("renewal")])).toEqual({ contracts: 3, renewals: 3, overLimit: true });
+  });
+
+  it("leaves exempt entries out (art. 60)", () => {
+    const list = [c("contract", "seasonal"), c("contract"), c("renewal"), c("renewal", "replacement"), c("renewal")];
+    expect(fixedTermCount(list)).toEqual({ contracts: 3, renewals: 2, overLimit: false });
+    expect(fixedTermAtLimit(list)).toBe(true);
+    expect(fixedTermAtLimit([c("contract", "one-day"), c("contract"), c("renewal")])).toBe(false);
+    // Two counted renewals after an exempt contract: a third renewal would pass the limit
+    expect(fixedTermAtLimit([c("contract", "activity-peak"), c("renewal"), c("renewal")])).toBe(true);
+  });
+
+  it("limits each contract to two years, across month ends", () => {
+    expect(CDD_MAX_MONTHS).toBe(24);
+    expect(fixedTermLastDay("2027-01-01")).toBe("2028-12-31");
+    expect(fixedTermLastDay("2027-03-15")).toBe("2029-03-14");
+    // 31 January: same day two years on, less a day
+    expect(fixedTermLastDay("2027-01-31")).toBe("2029-01-30");
+    // Leap days: from 29 February the target month has no 29th, so it ends on the 28th
+    expect(fixedTermLastDay("2028-02-29")).toBe("2030-02-28");
+    expect(fixedTermLastDay("2026-03-01")).toBe("2028-02-29");
+    expect(fixedTermLastDay("2027-03-01")).toBe("2029-02-28");
+    expect(fixedTermLengthProblem({ from: "2027-01-01", to: "2028-12-31" })).toBeNull();
+    expect(fixedTermLengthProblem({ from: "2027-01-01", to: "2029-01-01" })).toBe("At most 2 years (art. 61)");
+    expect(fixedTermLengthProblem({ from: "2028-02-29", to: "2030-03-01" })).toBe("At most 2 years (art. 61)");
+    // An end not fixed in advance has no limit
+    expect(fixedTermLengthProblem({ from: "2020-01-01", to: undefined })).toBeNull();
+  });
+
+  it("measures months in calendar months", () => {
+    expect(monthsSpan("2027-03-01", "2027-05-31")).toBe(3);
+    expect(monthsSpan("2025-11-17", "2026-12-31")).toBe(13.5);
+    expect(monthsSpan("2027-01-01", "2027-01-15")).toBe(0.5);
+    expect(monthsSpan("2027-01-31", "2027-02-28")).toBe(1);
+    expect(monthsSpan("2027-02-01", "2027-01-01")).toBe(0);
+  });
+
+  it("adds up the current run of back-to-back entries", () => {
+    const today = "2027-03-01";
+    const run = [
+      { from: "2025-01-01", to: "2025-06-30" },
+      // a long break: an earlier run
+      { from: "2025-09-01", to: "2025-12-31" },
+      { from: "2026-01-01", to: "2026-06-30" },
+      // one day off (Jul 1) doesn't break it
+      { from: "2026-07-02", to: "2026-12-31" },
+    ];
+    expect(currentRun(run, today).map((x) => x.from)).toEqual(["2025-09-01", "2026-01-01", "2026-07-02"]);
+    expect(runMonths(run, today)).toBe(16);
+    // Two days off do
+    const gap = [...run.slice(0, 3), { from: "2026-07-03", to: "2026-12-31" }];
+    expect(currentRun(gap, today).map((x) => x.from)).toEqual(["2026-07-03"]);
+    expect(runMonths(gap, today)).toBe(6);
+    // Order doesn't matter, and an open end runs to today
+    expect(runMonths([{ from: "2027-01-01", to: undefined }, { from: "2026-07-01", to: "2026-12-31" }], today)).toBe(8);
+    expect(runMonths([], today)).toBe(0);
+  });
+
+  it("dates a CDI's visa renewal two years on (art. 73)", () => {
+    expect(visaRenewalDue("2025-03-10")).toBe("2027-03-10");
+    expect(visaRenewalDue("2024-02-29")).toBe("2026-02-28");
   });
 });

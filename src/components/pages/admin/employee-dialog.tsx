@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { formatLong } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { ALLOWANCES, computePayslip } from "@/lib/payroll";
 import { isBatch, PAYOUT_METHODS, PAYOUT_ORDER, payoutError } from "@/lib/payouts";
@@ -17,6 +18,7 @@ import type { AllowanceKind, ContractType, Employee, PayoutMethod, Sex } from "@
 import { useToday } from "@/hooks/use-today";
 import { useAppStore } from "@/stores/app-store";
 import { CATEGORIES, NO_CATEGORY, trialProblems, withAutoTrialEnd, type TrialDraft } from "./employee-trial";
+import { contractEndMode, contractEndToSave, employeeContractProblems, visaProblem } from "./fixed-term";
 import { familyHref } from "./family";
 import { PayoutLogo } from "./payout-logo";
 
@@ -49,6 +51,8 @@ type Draft = TrialDraft & {
   manager: string;
   contract: ContractType;
   contractEnd: string;
+  nonNational: boolean;
+  workVisaOn: string;
   monthlySalary: string;
   executive: boolean;
   cnssNumber: string;
@@ -72,6 +76,8 @@ function toDraft(e: Employee | undefined, today: string): Draft {
     startDate: e?.startDate ?? today,
     contract: e?.contract ?? "CDI",
     contractEnd: e?.contractEnd ?? "",
+    nonNational: !!e?.nonNational,
+    workVisaOn: e?.workVisaOn ?? "",
     trialEnd: e?.trialEnd ?? "",
     category: e?.category ?? NO_CATEGORY,
     renewed: !!e?.trialRenewedOn,
@@ -98,10 +104,11 @@ function parseAllowances(a: Record<AllowanceKind, string>): Employee["allowances
 }
 
 /** What's wrong with each field, if anything. Dates are YYYY-MM-DD, so they compare as strings. */
-function problems(d: Draft, today: string, savedTrialEnd: string) {
+function problems(d: Draft, today: string, saved: Employee | undefined) {
   const salary = Number(d.monthlySalary);
   const carryover = Number(d.carryoverDays);
-  const fixedTerm = d.contract !== "CDI";
+  // A CDD with a history gets its end from the Contract tab (its latest entry), not from here
+  const contract = employeeContractProblems(d, saved, today);
   return {
     name: d.name.trim() ? null : "Enter their full name.",
     email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email.trim()) ? null : "Enter a valid email address.",
@@ -117,15 +124,11 @@ function problems(d: Draft, today: string, savedTrialEnd: string) {
     jobTitle: d.jobTitle.trim() ? null : "Enter their job title.",
     department: d.department.trim() ? null : "Enter a department.",
     location: d.location.trim() ? null : "Enter an office or site.",
-    startDate: d.startDate ? null : "Pick a start date.",
-    contractEnd: !fixedTerm
-      ? null
-      : !d.contractEnd
-        ? "A fixed-term contract needs an end date."
-        : d.contractEnd <= d.startDate
-          ? "The end date must be after the start date."
-          : null,
-    ...trialProblems({ ...d, contractEnd: fixedTerm ? d.contractEnd : undefined }, savedTrialEnd),
+    startDate: d.startDate ? contract.startDate : "Pick a start date.",
+    contractEnd: contract.contractEnd,
+    // Against the end that's saved: a CDD managed in the Contract tab keeps its own
+    ...trialProblems({ ...d, contractEnd: contractEndToSave(d, saved, today) }, saved?.trialEnd ?? ""),
+    workVisaOn: visaProblem(d),
     monthlySalary: Number.isInteger(salary) && salary > 0 ? null : "Enter the gross monthly salary in FCFA.",
     carryoverDays: Number.isFinite(carryover) && carryover >= 0 && carryover <= 60 ? null : "Between 0 and 60 days.",
     allowances: Object.values(d.allowances).every((v) => !v || (Number.isInteger(Number(v)) && Number(v) >= 0))
@@ -177,12 +180,15 @@ export function EmployeeDialog({
 
   // Changing the category, start date, renewal or extension can move the automatic trial end
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => withAutoTrialEnd(d, { ...d, [k]: v }, today));
-  const errors = problems(draft, today, employee?.trialEnd ?? "");
+  const errors = problems(draft, today, employee);
   const err = (k: keyof typeof errors) => (showErrors ? errors[k] : null);
   // Going to Family closes the dialog, so don't offer it while there are unsaved edits.
   const edited = !!employee && JSON.stringify(draft) !== JSON.stringify(toDraft(employee, today));
   const valid = Object.values(errors).every((e) => !e);
   const fixedTerm = draft.contract !== "CDI";
+  // Already a CDD with contracts on file: its end is managed in the Contract tab
+  const endMode = contractEndMode(draft.contract, employee, today);
+  const managedEnd = endMode.mode === "managed";
 
   const salary = Number(draft.monthlySalary);
   const net =
@@ -218,7 +224,10 @@ export function EmployeeDialog({
       manager: draft.manager.trim(),
       startDate: draft.startDate,
       contract: draft.contract,
-      contractEnd: fixedTerm ? draft.contractEnd : undefined,
+      // For a CDD with a history the store keeps the end of the latest contract
+      contractEnd: contractEndToSave(draft, employee, today),
+      nonNational: draft.nonNational || undefined,
+      workVisaOn: draft.nonNational ? draft.workVisaOn || undefined : undefined,
       trialEnd: draft.trialEnd || undefined,
       category: draft.category === NO_CATEGORY ? undefined : draft.category,
       // Renewal and extension only mean something with a trial
@@ -334,8 +343,17 @@ export function EmployeeDialog({
               <Field label="Start date" htmlFor="emp-start" error={err("startDate")}>
                 <Input id="emp-start" type="date" value={draft.startDate} onChange={(e) => set("startDate", e.target.value)} aria-invalid={!!err("startDate")} />
               </Field>
-              {fixedTerm ? (
-                <Field label="Contract ends" htmlFor="emp-end" error={err("contractEnd")}>
+              {managedEnd ? (
+                <Field label="Contract ends" hint="Renewals and new contracts are recorded in Contract">
+                  <p className="t-14 flex min-h-9 items-center text-fg">{employee?.contractEnd ? formatLong(employee.contractEnd) : "Not fixed in advance"}</p>
+                </Field>
+              ) : fixedTerm ? (
+                <Field
+                  label="Contract ends"
+                  htmlFor="emp-end"
+                  error={err("contractEnd")}
+                  hint={endMode.mode === "switch" ? `A new contract from ${formatLong(endMode.from!)}` : undefined}
+                >
                   <Input id="emp-end" type="date" min={draft.startDate} value={draft.contractEnd} onChange={(e) => set("contractEnd", e.target.value)} aria-invalid={!!err("contractEnd")} />
                 </Field>
               ) : null}
@@ -459,6 +477,25 @@ export function EmployeeDialog({
                   aria-invalid={!!err("carryoverDays")}
                 />
               </Field>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="flex items-start gap-2.5">
+                <Checkbox id="emp-non-national" checked={draft.nonNational} onCheckedChange={(v) => set("nonNational", v === true)} className="mt-0.5" />
+                <Label htmlFor="emp-non-national" className="t-14 grid gap-0.5 font-normal text-fg">
+                  Non-national employee
+                  <span className="t-12 text-fg-2">Their contract needs the labour inspectorate&rsquo;s visa (art. 63-66, 73).</span>
+                </Label>
+              </div>
+              {draft.nonNational ? (
+                <Field
+                  label="Work visa obtained"
+                  htmlFor="emp-visa"
+                  error={err("workVisaOn")}
+                  hint={draft.contract === "CDI" ? "Renewed every 2 years (art. 73)" : "Before work starts · granted if no answer in 15 days (art. 64)"}
+                >
+                  <Input id="emp-visa" type="date" value={draft.workVisaOn} onChange={(e) => set("workVisaOn", e.target.value)} aria-invalid={!!err("workVisaOn")} />
+                </Field>
+              ) : null}
             </div>
             <div className="flex items-start gap-2.5">
               <Checkbox id="emp-executive" checked={draft.executive} onCheckedChange={(v) => set("executive", v === true)} className="mt-0.5" />
