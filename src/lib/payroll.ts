@@ -1,3 +1,4 @@
+import { sickDeduction, type SickSplit } from "./sick-pay";
 import type { Advance, AllowanceKind, Employee, PayrollInput, PayrollRun } from "./types";
 
 /**
@@ -70,7 +71,12 @@ export type Payslip = {
   bonus: number;
   /** Taken off for unpaid absence (a positive amount) */
   absence: number;
-  /** base + allowances + overtime + bonus − absence */
+  /**
+   * Sick leave past the full-pay allowance of art. 113: the month's days at half pay and unpaid,
+   * and what they take off. Absent when there are none, and on payslips frozen before it existed.
+   */
+  sick?: { half: number; unpaid: number; amount: number };
+  /** base + allowances + overtime + bonus − absence − sick leave */
   gross: number;
   cnssBase: number;
   cnssEmployee: number;
@@ -123,13 +129,16 @@ export function variablePay(base: number, input: PayrollInput = {}) {
  * bonus and unpaid absence, then CNSS and IUTS, and finally any salary advance repayment
  * (`advanceDue`, capped so the employee is never paid less than nothing). `share` is the part
  * of the month they were employed (see `monthShare`): base salary and allowances are pro-rated
- * by it, while overtime and absence stay priced on the full monthly salary.
+ * by it, while overtime and absence stay priced on the full monthly salary. `sick` is the month's
+ * sick days at half pay and unpaid under art. 113 (see sickMonth in sick-pay.ts); it is taken off
+ * on top of the unpaid absence, the two together never more than the base salary of the month.
  */
 export function computePayslip(
   e: Pick<Employee, "monthlySalary" | "dependents" | "executive" | "allowances">,
   input: PayrollInput = {},
   advanceDue = 0,
   share = 1,
+  sick?: Pick<SickSplit, "half" | "unpaid">,
 ): Payslip {
   const { cnss, iuts } = PAYROLL_RULES;
   const part = Math.min(1, Math.max(0, share));
@@ -147,12 +156,14 @@ export function computePayslip(
   }
   const variable = variablePay(e.monthlySalary, input);
   const { overtime, bonus } = variable;
-  // Unpaid absence can't take off more than the base salary earned this month
+  // Unpaid absence and sick leave can't take off more than the base salary earned this month
   const absence = Math.min(variable.absence, base);
-  const gross = Math.max(0, base + allowanceTotal + overtime + bonus - absence);
+  const sickDays = sick && sick.half + sick.unpaid > 0 ? sick : null;
+  const sickAmount = sickDays ? Math.min(sickDeduction(e.monthlySalary, sickDays), base - absence) : 0;
+  const gross = Math.max(0, base + allowanceTotal + overtime + bonus - absence - sickAmount);
   const cnssBase = Math.min(gross, cnss.ceiling);
   const cnssEmployee = round(cnssBase * cnss.employee);
-  const abatement = round(Math.max(0, base - absence) * (e.executive ? iuts.abatement.executive : iuts.abatement.staff));
+  const abatement = round(Math.max(0, base - absence - sickAmount) * (e.executive ? iuts.abatement.executive : iuts.abatement.staff));
   const taxable = Math.max(0, Math.floor((gross - exempt - cnssEmployee - abatement) / 100) * 100);
   const iutsBeforeReduction = round(progressiveTax(taxable));
   const reduction = iuts.familyReduction[Math.min(e.dependents, iuts.familyReduction.length - 1)];
@@ -169,6 +180,7 @@ export function computePayslip(
     overtime,
     bonus,
     absence,
+    ...(sickDays ? { sick: { half: sickDays.half, unpaid: sickDays.unpaid, amount: sickAmount } } : {}),
     gross,
     cnssBase,
     cnssEmployee,

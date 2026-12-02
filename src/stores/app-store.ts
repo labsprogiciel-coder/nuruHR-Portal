@@ -8,7 +8,7 @@ import { countedDays, durationLabel, LEAVE_COLORS, overlappingRequest, WORKDAY_M
 import { placeholderDependents, withDerivedCounts } from "@/lib/family";
 import { createSeed, STATE_VERSION, withSeedPayouts } from "@/lib/seed";
 import { advanceSchedule, canReopenMonth, canValidateMonth, lastRepaymentMonth, repaidBefore, type Payslip } from "@/lib/payroll";
-import { freezeRuns, initialsOf, ME } from "@/lib/team";
+import { allRequests, freezeRuns, initialsOf, ME } from "@/lib/team";
 import { fixedTermCount, maternityExtension, nextFixedTermFrom } from "@/lib/labour-code";
 import type {
   Asset,
@@ -245,7 +245,7 @@ export function migrateSaved(next: Partial<AppState>, version: number): AppState
     payrollInputs: next.payrollInputs ?? {},
     advances: next.advances ?? [],
     // Months already closed keep their frozen payslips; only months saved without any get them
-    payrollRuns: freezeRuns(next.payrollRuns ?? {}, team),
+    payrollRuns: freezeRuns(next.payrollRuns ?? {}, team, allRequests({ requests: next.requests ?? [], teamRequests: next.teamRequests ?? [] })),
   } as AppState;
 }
 

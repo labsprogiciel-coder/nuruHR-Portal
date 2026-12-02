@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatShort } from "@/lib/dates";
 import { DEDUCTED, maternityEnd } from "@/lib/labour-code";
 import { countedDays, formatDays, LEAVE_COLORS, LEAVE_TYPES, overlappingRequest, plural, type LeaveStats } from "@/lib/leave";
+import { requestsOf, requestSickPay, sickSplitLabel } from "@/lib/sick-pay";
 import type { Employee, LeaveType, TeamRequest } from "@/lib/types";
 import { useAppStore } from "@/stores/app-store";
 
@@ -113,6 +114,8 @@ function AddLeaveForm({
   const valid = !errors.who && !errors.dates;
   const available = person ? stats.get(person.id)?.available : undefined;
   const over = DEDUCTED[type] && available !== undefined && days > available;
+  // How sick leave would be paid under art. 113, after their other sick leave that year
+  const sickPay = type === "Sick" && person && valid ? requestSickPay(requestsOf(requests, person.id), person.startDate, { from, to }) : null;
 
   return (
     <form
@@ -197,6 +200,7 @@ function AddLeaveForm({
                   : "Not taken from their annual balance."}
               </p>
             ) : null}
+            {sickPay ? <p className="t-12 text-fg-2">{sickSplitLabel(sickPay)} (art. 113, calendar days)</p> : null}
             {over ? (
               <p className="t-12 flex items-start gap-1.5 text-warning">
                 <AlertTriangleIcon className="mt-px size-3.5 shrink-0" /> This is more than their balance; the extra days may be unpaid leave.

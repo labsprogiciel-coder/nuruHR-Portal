@@ -2,6 +2,7 @@ import { addDays, daysInMonth, diffDays, formatShort } from "./dates";
 import { breastfeedingPeriod, dependentChildCount, visaRenewalDue, yearsOfService } from "./labour-code";
 import { computeLeaveStats, type LeaveStats } from "./leave";
 import { computePayslip } from "./payroll";
+import { requestsOf, sickMonth } from "./sick-pay";
 import type { AppState, Employee, PayrollRun, TeamRequest } from "./types";
 
 /** The signed-in user's employee id: their profile and own requests stand in for this record. */
@@ -62,10 +63,11 @@ export function monthShare(e: Pick<Employee, "startDate" | "contractEnd" | "depa
 
 /**
  * Gives closed months that have no saved payslips a frozen set, worked out from the team as it
- * is now. Without them a closed month's payslips would be recalculated on every view and change
- * with each later raise.
+ * is now, with the sick leave past the art. 113 allowance found in `requests` (everyone's, see
+ * allRequests). Without them a closed month's payslips would be recalculated on every view and
+ * change with each later raise. Months that already have payslips are left exactly as they are.
  */
-export function freezeRuns(runs: Record<string, PayrollRun>, team: Employee[]): Record<string, PayrollRun> {
+export function freezeRuns(runs: Record<string, PayrollRun>, team: Employee[], requests: TeamRequest[] = []): Record<string, PayrollRun> {
   return Object.fromEntries(
     Object.entries(runs).map(([month, run]) => [
       month,
@@ -74,7 +76,9 @@ export function freezeRuns(runs: Record<string, PayrollRun>, team: Employee[]): 
         : {
             ...run,
             lines: Object.fromEntries(
-              team.filter((e) => employedIn(e, month)).map((e) => [e.id, computePayslip(e, {}, 0, monthShare(e, month))]),
+              team
+                .filter((e) => employedIn(e, month))
+                .map((e) => [e.id, computePayslip(e, {}, 0, monthShare(e, month), sickMonth(requestsOf(requests, e.id), e.startDate, month))]),
             ),
           },
     ]),
