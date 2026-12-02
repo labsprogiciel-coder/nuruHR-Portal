@@ -118,11 +118,33 @@ export function contractEndMode(
   return { mode: "switch", from: nextFixedTermFrom(entries, today) };
 }
 
+export const SWITCH_PAST_LIMIT =
+  "Past the limit: leave this empty, then record the contract from the Contract tab with an exemption (art. 59-60).";
+
+/** Whether one more counted contract would pass the art. 59 limits. */
+export function newContractPastLimit(entries: Pick<FixedTermContract, "kind" | "exemption">[] | undefined): boolean {
+  return fixedTermCount([...(entries ?? []), { kind: "contract" }]).overLimit;
+}
+
+/**
+ * The contract end the employee dialog saves: none for a CDI, the saved one for a CDD whose end
+ * the Contract tab manages, or the one typed.
+ */
+export function contractEndToSave(
+  d: { contract: string; contractEnd: string },
+  saved: Pick<Employee, "contract" | "contractEnd" | "fixedTerms"> | undefined,
+  today: string,
+): string | undefined {
+  if (d.contract === "CDI") return undefined;
+  return contractEndMode(d.contract, saved, today).mode === "managed" ? saved?.contractEnd : d.contractEnd || undefined;
+}
+
 /**
  * The employee dialog's start date and contract end checks.
  * The end is needed for any fixed-term contract other than a CDD managed in the Contract tab, and
  * a CDD's must keep to two years (art. 61). When a history's first contract moves with the start
- * date, the start can't pass that contract's end (or the next contract's start).
+ * date, the start can't pass that contract's end (or the next contract's start), and the contract
+ * still keeps to two years.
  */
 export function employeeContractProblems(
   d: { contract: string; startDate: string; contractEnd: string },
@@ -137,8 +159,13 @@ export function employeeContractProblems(
   const startDate =
     moves && d.startDate && ((first.to && d.startDate > first.to) || (second && d.startDate >= second.from))
       ? "The start date must be before the first contract ends."
-      : null;
+      : moves && d.startDate && first.to
+        ? fixedTermLengthProblem({ from: d.startDate, to: first.to })
+        : null;
   if (d.contract === "CDI" || mode === "managed") return { startDate, contractEnd: null };
+  // Back on a CDD with the limits reached: a new counted contract would pass them (art. 59), so
+  // it's left empty here and recorded with its exemption from the Contract tab (art. 60)
+  if (mode === "switch" && newContractPastLimit(entries)) return { startDate, contractEnd: d.contractEnd ? SWITCH_PAST_LIMIT : null };
   const begins = mode === "switch" ? from! : d.startDate;
   const contractEnd = !d.contractEnd
     ? "A fixed-term contract needs an end date."

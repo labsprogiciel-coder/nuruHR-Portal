@@ -24,6 +24,17 @@ describe("departure reasons for a fixed-term contract (art. 69, 71)", () => {
     expect(allowedReason(cdd, "2026-12-31", "End of contract")).toBe("End of contract");
   });
 
+  it("offers every reason during the trial, which either party can end (art. 52)", () => {
+    const trial = { ...cdd, trialEnd: "2026-03-31" };
+    expect(endsFixedTermEarly(trial, "2026-03-15")).toBe(false);
+    expect(endsFixedTermEarly(trial, "2026-03-31")).toBe(false);
+    expect(departureReasons(trial, "2026-03-31")).toBe(DEPARTURE_REASONS);
+    expect(allowedReason(trial, "2026-03-15", "Resignation")).toBe("Resignation");
+    // Once the trial is over, art. 69 applies again
+    expect(endsFixedTermEarly(trial, "2026-04-01")).toBe(true);
+    expect(allowedReason(trial, "2026-04-01", "Resignation")).toBe("Mutual agreement");
+  });
+
   it("reminds HR of the end-of-contract payment only at the term", () => {
     expect(endOfContractPaymentDue(cdd, { date: "2026-12-31", reason: "End of contract" })).toBe(true);
     expect(endOfContractPaymentDue(cdd, { date: "2026-12-31", reason: "Resignation" })).toBe(false);

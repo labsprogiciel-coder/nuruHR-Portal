@@ -195,15 +195,8 @@ export function hrAlerts(list: Employee[], today: string, withinDays = 60): HrAl
   const soon = (d?: string): d is string => !!d && d >= today && d <= until;
   const alerts: HrAlert[] = [];
   for (const e of list) {
-    if (soon(e.departure?.date)) {
-      alerts.push({ id: `${e.id}-leaving`, employeeId: e.id, date: e.departure.date, kind: "departure", label: `Last day · ${e.departure.reason.toLowerCase()}` });
-      continue;
-    }
-    if (soon(e.contractEnd)) {
-      // A CDD can only go on in writing: a renewal (art. 59, 62), or it ends
-      const label = e.contract === "CDD" ? "Contract ends · renew in writing or end it (art. 59, 62)" : `${e.contract} ends`;
-      alerts.push({ id: `${e.id}-end`, employeeId: e.id, date: e.contractEnd, kind: "contract-end", label });
-    } else if (fixedTermOverrun(e, today)) {
+    // Shown even when they're leaving soon: a departure after the end still means they worked past it
+    if (fixedTermOverrun(e, today)) {
       alerts.push({
         id: `${e.id}-ended`,
         employeeId: e.id,
@@ -216,6 +209,16 @@ export function hrAlerts(list: Employee[], today: string, withinDays = 60): HrAl
     if (e.contract === "CDI" && e.nonNational && e.workVisaOn) {
       const due = visaRenewalDue(e.workVisaOn);
       if (due <= until) alerts.push({ id: `${e.id}-visa`, employeeId: e.id, date: due, kind: "visa-renewal", label: "Work visa renewal due (art. 73)" });
+    }
+    // A departure coming up stands in for the other alerts, the contract end among them
+    if (soon(e.departure?.date)) {
+      alerts.push({ id: `${e.id}-leaving`, employeeId: e.id, date: e.departure.date, kind: "departure", label: `Last day · ${e.departure.reason.toLowerCase()}` });
+      continue;
+    }
+    if (soon(e.contractEnd)) {
+      // A CDD can only go on in writing: a renewal (art. 59, 62), or it ends
+      const label = e.contract === "CDD" ? "Contract ends · renew in writing or end it (art. 59, 62)" : `${e.contract} ends`;
+      alerts.push({ id: `${e.id}-end`, employeeId: e.id, date: e.contractEnd, kind: "contract-end", label });
     }
     // Working on past the trial without a written renewal makes the contract permanent (art. 51)
     if (soon(e.trialEnd) && trialStatus(e, today) === "running") {

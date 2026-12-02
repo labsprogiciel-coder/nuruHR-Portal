@@ -17,11 +17,15 @@ export const EARLY_CDD_NOTE = "A fixed-term contract can only end early by writt
 
 export const END_OF_CONTRACT_PAYMENT = "End-of-contract payment due, per your collective agreement (art. 71).";
 
-type Facts = Pick<Employee, "contract" | "contractEnd">;
+type Facts = Pick<Employee, "contract" | "contractEnd" | "trialEnd">;
 
-/** A departure that would end a CDD before its term (art. 69). */
+/**
+ * A departure that would end a CDD before its term (art. 69). During the trial either party can
+ * end it at any time (art. 52), so a departure on or before the trial's last day isn't one.
+ */
 export function endsFixedTermEarly(e: Facts, date: string): boolean {
-  return e.contract === "CDD" && !!e.contractEnd && !!date && date < e.contractEnd;
+  const inTrial = !!e.trialEnd && !!date && date <= e.trialEnd;
+  return e.contract === "CDD" && !!e.contractEnd && !!date && date < e.contractEnd && !inTrial;
 }
 
 /** The reasons HR can choose for a departure on `date`. */

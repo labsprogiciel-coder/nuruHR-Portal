@@ -18,7 +18,7 @@ import type { AllowanceKind, ContractType, Employee, PayoutMethod, Sex } from "@
 import { useToday } from "@/hooks/use-today";
 import { useAppStore } from "@/stores/app-store";
 import { CATEGORIES, NO_CATEGORY, trialProblems, withAutoTrialEnd, type TrialDraft } from "./employee-trial";
-import { contractEndMode, employeeContractProblems, visaProblem } from "./fixed-term";
+import { contractEndMode, contractEndToSave, employeeContractProblems, visaProblem } from "./fixed-term";
 import { familyHref } from "./family";
 import { PayoutLogo } from "./payout-logo";
 
@@ -126,7 +126,8 @@ function problems(d: Draft, today: string, saved: Employee | undefined) {
     location: d.location.trim() ? null : "Enter an office or site.",
     startDate: d.startDate ? contract.startDate : "Pick a start date.",
     contractEnd: contract.contractEnd,
-    ...trialProblems({ ...d, contractEnd: d.contract !== "CDI" ? d.contractEnd || undefined : undefined }, saved?.trialEnd ?? ""),
+    // Against the end that's saved: a CDD managed in the Contract tab keeps its own
+    ...trialProblems({ ...d, contractEnd: contractEndToSave(d, saved, today) }, saved?.trialEnd ?? ""),
     workVisaOn: visaProblem(d),
     monthlySalary: Number.isInteger(salary) && salary > 0 ? null : "Enter the gross monthly salary in FCFA.",
     carryoverDays: Number.isFinite(carryover) && carryover >= 0 && carryover <= 60 ? null : "Between 0 and 60 days.",
@@ -224,7 +225,7 @@ export function EmployeeDialog({
       startDate: draft.startDate,
       contract: draft.contract,
       // For a CDD with a history the store keeps the end of the latest contract
-      contractEnd: managedEnd ? employee?.contractEnd : fixedTerm ? draft.contractEnd : undefined,
+      contractEnd: contractEndToSave(draft, employee, today),
       nonNational: draft.nonNational || undefined,
       workVisaOn: draft.nonNational ? draft.workVisaOn || undefined : undefined,
       trialEnd: draft.trialEnd || undefined,

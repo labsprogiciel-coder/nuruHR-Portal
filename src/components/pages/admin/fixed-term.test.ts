@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { FixedTermContract } from "@/lib/types";
 import {
   contractEndMode,
+  contractEndToSave,
   employeeContractProblems,
   fixedTermEditProblems,
   fixedTermPreview,
@@ -9,6 +10,7 @@ import {
   newFixedTermDraft,
   NO_EXEMPTION,
   PAST_LIMIT,
+  SWITCH_PAST_LIMIT,
   toEditDraft,
   toFixedTerm,
   toFixedTermPatch,
@@ -174,5 +176,32 @@ describe("employee dialog contract checks", () => {
     expect(employeeContractProblems({ ...d, contractEnd: "2026-12-31" }, cdi, today).contractEnd).toMatch(/^The new contract starts/);
     expect(employeeContractProblems({ ...d, contractEnd: "2028-12-31" }, cdi, today).contractEnd).toBeNull();
     expect(employeeContractProblems({ ...d, contractEnd: "2029-01-01" }, cdi, today).contractEnd).toBe("At most 2 years (art. 61)");
+  });
+
+  it("won't add a counted contract past the limits when someone goes back to a CDD (art. 59-60)", () => {
+    const three = { ...cdd, contract: "CDI" as const, fixedTerms: [...history, entry("contract", "2027-01-01", "2027-06-30")] };
+    const d = { contract: "CDD", startDate: "2026-01-01", contractEnd: "2027-12-31" };
+    expect(employeeContractProblems(d, three, today).contractEnd).toBe(SWITCH_PAST_LIMIT);
+    // Left empty, it's recorded with its exemption from the Contract tab
+    expect(employeeContractProblems({ ...d, contractEnd: "" }, three, today).contractEnd).toBeNull();
+    // An exempt contract isn't counted
+    const exempt = { ...three, fixedTerms: [...history, entry("contract", "2027-01-01", "2027-06-30", { exemption: "replacement" })] };
+    expect(employeeContractProblems(d, exempt, today).contractEnd).toBeNull();
+  });
+
+  it("keeps the first contract to two years when the start date moves earlier (art. 61)", () => {
+    const long = { ...cdd, fixedTerms: [entry("contract", "2026-01-01", "2027-12-31")] };
+    const d = { contract: "CDD", startDate: "2026-01-01", contractEnd: "" };
+    expect(employeeContractProblems({ ...d, startDate: "2025-12-31" }, long, today).startDate).toBe("At most 2 years (art. 61)");
+    expect(employeeContractProblems({ ...d, startDate: "2026-01-01" }, long, today).startDate).toBeNull();
+    expect(employeeContractProblems({ ...d, startDate: "2026-02-01" }, long, today).startDate).toBeNull();
+  });
+
+  it("saves the history's end for a CDD the Contract tab manages", () => {
+    const saved = { ...cdd, contractEnd: "2026-12-31" };
+    expect(contractEndToSave({ contract: "CDD", contractEnd: "2027-03-31" }, saved, today)).toBe("2026-12-31");
+    expect(contractEndToSave({ contract: "CDD", contractEnd: "2027-03-31" }, undefined, today)).toBe("2027-03-31");
+    expect(contractEndToSave({ contract: "Intern", contractEnd: "" }, undefined, today)).toBeUndefined();
+    expect(contractEndToSave({ contract: "CDI", contractEnd: "2027-03-31" }, saved, today)).toBeUndefined();
   });
 });

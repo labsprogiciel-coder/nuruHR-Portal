@@ -352,6 +352,16 @@ describe("fixed-term contracts", () => {
     expect(ousmane().contractEnd).toBe("2099-06-30");
   });
 
+  it("doesn't add a counted contract past the art. 59 limits when someone goes back to a CDD", () => {
+    useAppStore.setState(createSeed());
+    const base = ousmane().fixedTerms!;
+    const three = [0, 1, 2].map((i) => ({ ...base[0], id: `ft-limit-${i}`, kind: "contract" as const, exemption: undefined, from: `202${i}-01-01`, to: `202${i}-06-30` }));
+    useAppStore.setState({ team: state().team.map((e) => (e.id === "emp-ousmane" ? { ...e, contract: "CDI", contractEnd: undefined, fixedTerms: three } : e)) });
+    state().updateEmployee("emp-ousmane", { contract: "CDD", contractEnd: "2099-06-30" });
+    expect(ousmane().fixedTerms).toEqual(three);
+    expect(ousmane().contractEnd).toBe("2022-06-30");
+  });
+
   it("records a signature or document on a saved entry, with undo", () => {
     useAppStore.setState(createSeed());
     const first = ousmane().fixedTerms![0];

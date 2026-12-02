@@ -9,7 +9,7 @@ import { placeholderDependents, withDerivedCounts } from "@/lib/family";
 import { createSeed, STATE_VERSION, withSeedPayouts } from "@/lib/seed";
 import { advanceSchedule, canReopenMonth, canValidateMonth, lastRepaymentMonth, repaidBefore, type Payslip } from "@/lib/payroll";
 import { freezeRuns, initialsOf, ME } from "@/lib/team";
-import { nextFixedTermFrom } from "@/lib/labour-code";
+import { fixedTermCount, nextFixedTermFrom } from "@/lib/labour-code";
 import type {
   Asset,
   AppNotification,
@@ -202,8 +202,9 @@ export function withFixedTerms(e: Employee, before?: Employee): Employee {
     entries = [{ ...entries[0], from: e.startDate }, ...entries.slice(1)];
   }
   // Back on a CDD from another contract type: the end given starts a new contract, rather than
-  // reusing the end of the old history
-  if (before && before.contract !== "CDD" && before.fixedTerms?.length && e.contractEnd) {
+  // reusing the end of the old history. Not past the art. 59 limits, though: that one is recorded
+  // with its exemption from the Contract tab instead
+  if (before && before.contract !== "CDD" && before.fixedTerms?.length && e.contractEnd && !fixedTermCount([...entries, { kind: "contract" }]).overLimit) {
     entries = [...entries, { id: uid("ft"), kind: "contract", from: nextFixedTermFrom(entries, toKey(new Date())), to: e.contractEnd }];
   }
   return { ...e, fixedTerms: entries, contractEnd: entries[entries.length - 1].to };

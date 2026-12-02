@@ -280,7 +280,7 @@ function FixedTermDialog({ kind, employee: e, onClose }: { kind: FixedTermContra
 
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="From" htmlFor="ft-from" error={err("from")}>
-              <Input id="ft-from" type="date" value={draft.from} onChange={(ev) => set("from", ev.target.value)} aria-invalid={!!err("from")} />
+              <Input id="ft-from" type="date" value={draft.from} onChange={(ev) => set("from", ev.target.value)} aria-required aria-invalid={!!err("from")} />
             </Field>
             <Field label="To" htmlFor="ft-to" error={err("to")} hint={draft.openEnded ? "Ends with the job or event (art. 56)" : "At most 2 years (art. 61)"}>
               <Input
@@ -290,6 +290,7 @@ function FixedTermDialog({ kind, employee: e, onClose }: { kind: FixedTermContra
                 value={draft.openEnded ? "" : draft.to}
                 disabled={draft.openEnded}
                 onChange={(ev) => set("to", ev.target.value)}
+                aria-required={!draft.openEnded}
                 aria-invalid={!!err("to")}
               />
             </Field>

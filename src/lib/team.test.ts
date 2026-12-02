@@ -244,4 +244,14 @@ describe("fixed-term and visa alerts", () => {
     expect(hrAlerts([{ ...visa, contract: "CDD", contractEnd: "2027-12-31" }], "2026-12-01")).toEqual([]);
     expect(hrAlerts([{ ...visa, workVisaOn: undefined }], "2026-12-01")).toEqual([]);
   });
+
+  it("keeps the contract-ended and visa alerts when a departure is coming up", () => {
+    const leaving = { date: "2026-12-15", reason: "Resignation" as const, recordedAt: "" };
+    // Leaving after the end: they still worked past it
+    expect(hrAlerts([{ ...cdd, departure: leaving }], "2026-12-05").map((a) => a.kind)).toEqual(["contract-ended", "departure"]);
+    const visa = { ...base, nonNational: true, workVisaOn: "2025-01-15", departure: { ...leaving, date: "2027-01-20" } };
+    expect(hrAlerts([visa], "2026-12-01").map((a) => a.kind)).toEqual(["visa-renewal", "departure"]);
+    // The departure still stands in for an upcoming contract end
+    expect(hrAlerts([{ ...cdd, departure: { ...leaving, date: "2026-11-20" } }], "2026-11-01").map((a) => a.kind)).toEqual(["departure"]);
+  });
 });
