@@ -3,13 +3,14 @@
 import { useState } from "react";
 import { AlertTriangleIcon } from "lucide-react";
 import { Field } from "@/components/dialogs/field";
+import { maternityError, MaternityFields, type MaternityDraft } from "@/components/dialogs/maternity-fields";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { formatShort } from "@/lib/dates";
-import { DEDUCTED } from "@/lib/labour-code";
+import { DEDUCTED, maternityEnd } from "@/lib/labour-code";
 import { countedDays, formatDays, LEAVE_COLORS, LEAVE_TYPES, overlappingRequest, plural, type LeaveStats } from "@/lib/leave";
 import type { Employee, LeaveType, TeamRequest } from "@/lib/types";
 import { useAppStore } from "@/stores/app-store";
@@ -77,14 +78,27 @@ function AddLeaveForm({
   const [from, setFrom] = useState(start);
   const [to, setTo] = useState(start);
   const [notes, setNotes] = useState("");
+  const [maternity, setMaternity] = useState<MaternityDraft>({});
+  // Maternity leave is a fixed block: 14 weeks plus any extension, so its end follows the start
+  const update = (next: { type?: LeaveType; from?: string; maternity?: MaternityDraft }) => {
+    const t = next.type ?? type;
+    const f = next.from ?? from;
+    const m = next.maternity ?? maternity;
+    if (next.type) setType(next.type);
+    if (next.from !== undefined) setFrom(next.from);
+    if (next.maternity) setMaternity(next.maternity);
+    if (t === "Maternity" && f) setTo(maternityEnd(f, m.extensionWeeks));
+    else if (next.from !== undefined && to < next.from) setTo(next.from);
+  };
   const [showErrors, setShowErrors] = useState(false);
 
   const person = employee ?? employees.find((e) => e.id === who);
   const days = from && to >= from ? countedDays(type, from, to, holidays).length : 0;
   const clash = person && from && to >= from ? overlappingRequest(requests.filter((r) => r.employeeId === person.id), { from, to, allDay: true }) : undefined;
+  const maternityProblem = type === "Maternity" ? maternityError({ ...maternity, from }) : null;
   const errors = {
     who: person ? null : "Choose who the leave is for.",
-    dates: !from || !to
+    dates: maternityProblem ?? (!from || !to
       ? "Pick the first and last day."
       : to < from
         ? "The last day must be on or after the first."
@@ -94,7 +108,7 @@ function AddLeaveForm({
             ? `${person!.name.split(" ")[0]} already has ${clash.type.toLowerCase()} ${clash.status === "approved" ? "approved" : "awaiting approval"} for ${
                 clash.from === clash.to ? formatShort(clash.from) : `${formatShort(clash.from)} – ${formatShort(clash.to)}`
               }.`
-            : null,
+            : null),
   };
   const valid = !errors.who && !errors.dates;
   const available = person ? stats.get(person.id)?.available : undefined;
@@ -106,7 +120,7 @@ function AddLeaveForm({
       onSubmit={(ev) => {
         ev.preventDefault();
         if (!valid || !person) return setShowErrors(true);
-        if (record(person.id, { type, from, to, notes })) onClose();
+        if (record(person.id, { type, from, to, notes, ...(type === "Maternity" ? maternity : {}) })) onClose();
       }}
     >
       <DialogHeader className="gap-1.5">
@@ -132,7 +146,7 @@ function AddLeaveForm({
           </Field>
         )}
         <Field label="Leave type" htmlFor="al-type" className="sm:col-span-2">
-          <Select value={type} onValueChange={(v) => setType(v as LeaveType)}>
+          <Select value={type} onValueChange={(v) => update({ type: v as LeaveType })}>
             <SelectTrigger id="al-type" className="w-full">
               <SelectValue />
             </SelectTrigger>
@@ -151,15 +165,15 @@ function AddLeaveForm({
             id="al-from"
             type="date"
             value={from}
-            onChange={(ev) => {
-              setFrom(ev.target.value);
-              if (to < ev.target.value) setTo(ev.target.value);
-            }}
+            onChange={(ev) => update({ from: ev.target.value })}
           />
         </Field>
         <Field label="Last day" htmlFor="al-to">
           <Input id="al-to" type="date" min={from} value={to} onChange={(ev) => setTo(ev.target.value)} />
         </Field>
+        {type === "Maternity" ? (
+          <MaternityFields idPrefix="al" value={maternity} onChange={(patch) => update({ maternity: { ...maternity, ...patch } })} />
+        ) : null}
         <Field label="Note" htmlFor="al-notes" hint="Optional" className="sm:col-span-2">
           <Textarea id="al-notes" rows={2} placeholder="e.g. Paper form signed on Nov 20" value={notes} onChange={(ev) => setNotes(ev.target.value)} />
         </Field>

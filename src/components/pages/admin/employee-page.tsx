@@ -39,7 +39,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatLong, monthName } from "@/lib/dates";
 import { ageLabel } from "@/lib/family";
-import { seniorityBonusDays, visaRenewalDue, yearsOfService } from "@/lib/labour-code";
+import { breastfeedingPeriod, seniorityBonusDays, visaRenewalDue, yearsOfService } from "@/lib/labour-code";
 import { entitlementBonuses, formatDays, plural } from "@/lib/leave";
 import { formatMoney } from "@/lib/money";
 import { ALLOWANCES, computePayslip, normalizeSlip } from "@/lib/payroll";
@@ -52,6 +52,7 @@ import { AssetRow, AssetStatusBadge, AssignAssetDialog, heldSince } from "@/comp
 import { Card, CardHeader, EmptyState, PageHeader, PageRoot, StatGrid, StatTile } from "@/components/pages/shared/page-chrome";
 import { AddLeaveDialog } from "./add-leave-dialog";
 import { AdvancesCard } from "./advances-card";
+import { BreastfeedingCard } from "./breastfeeding-card";
 import { AssetActions } from "./assets-page";
 import { DepartureDialog, printWorkCertificate } from "./departure-dialog";
 import { EmployeeDialog, sexLabel } from "./employee-dialog";
@@ -150,6 +151,7 @@ export function EmployeePage({ id }: { id: string }) {
 
   const years = yearsOfService(e.startDate, today);
   const trial = trialStatus(e, today);
+  const breastfeeding = breastfeedingPeriod(history, today);
   const nextBonus = [20, 25, 30].find((y) => y > years);
   const pending = history.filter((r) => r.status === "pending").length;
   const left = !!e.departure && e.departure.date < today;
@@ -307,6 +309,7 @@ export function EmployeePage({ id }: { id: string }) {
                 ]}
               />
             </Card>
+            {breastfeeding ? <BreastfeedingCard employee={e} until={breastfeeding.until} canEdit={!left} /> : null}
           </TabsContent>
 
           <TabsContent value="contact" className="grid items-start gap-4 md:gap-5 xl:grid-cols-2">
@@ -524,7 +527,7 @@ export function EmployeePage({ id }: { id: string }) {
         </AlertDialogContent>
       </AlertDialog>
       {e.id !== ME ? (
-        <DepartureDialog open={leaving} employee={e} leaveLeft={s.available} assets={assets} today={today} onClose={() => setLeaving(false)} />
+        <DepartureDialog open={leaving} employee={e} leaveLeft={s.available} assets={assets} leave={history} today={today} onClose={() => setLeaving(false)} />
       ) : null}
     </PageRoot>
   );

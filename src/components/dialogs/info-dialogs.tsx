@@ -162,7 +162,7 @@ export function PolicyDialog({ open, onClose }: BaseProps) {
     },
     {
       title: "Sick and maternity leave",
-      body: `Neither comes off your balance. Sick leave needs a medical certificate uploaded in Documents. Maternity leave lasts ${MATERNITY_WEEKS} weeks, starting 8 to 4 weeks before the due date, and can be extended by up to ${MATERNITY_EXTENSION_WEEKS} weeks for a certified illness caused by the pregnancy or the birth.`,
+      body: `Neither comes off your balance. Sick leave needs a medical certificate uploaded in Documents. Maternity leave lasts ${MATERNITY_WEEKS} weeks, starting 8 to 4 weeks before the due date (up to 2 weeks before with a doctor’s certificate), and can be extended by up to ${MATERNITY_EXTENSION_WEEKS} weeks for a certified illness caused by the pregnancy or the birth. At most 10 weeks of it fall after the birth, unless the baby comes early or the leave started late with a certificate, and no one may work in the 6 weeks after the birth.`,
     },
     {
       title: "Approval",

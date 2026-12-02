@@ -15,8 +15,8 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { addDays, formatLong, formatShort, parseTime, timeInputValue } from "@/lib/dates";
-import { COUNTED_IN, DEDUCTED, FAMILY_EVENT_DAYS, MATERNITY_WEEKS } from "@/lib/labour-code";
+import { formatLong, formatShort, parseTime, timeInputValue } from "@/lib/dates";
+import { COUNTED_IN, DEDUCTED, FAMILY_EVENT_DAYS, MATERNITY_WEEKS, maternityEnd } from "@/lib/labour-code";
 import { computeLeaveStats, formatDays, LEAVE_COLORS, LEAVE_TYPES, overlappingRequest } from "@/lib/leave";
 import type { LeaveRequest, LeaveType } from "@/lib/types";
 import { useToday } from "@/hooks/use-today";
@@ -24,6 +24,7 @@ import { useLeaveProfile } from "@/hooks/use-leave-profile";
 import { useAppStore, type RequestInput } from "@/stores/app-store";
 import { useCalendarStore } from "@/stores/calendar-store";
 import { Field } from "./field";
+import { maternityError, MaternityFields, type MaternityDraft } from "./maternity-fields";
 
 type Props = { open: boolean; session: number; onClose: () => void; requestId?: string; from?: string };
 
@@ -48,6 +49,9 @@ function initialInput(existing: LeaveRequest | undefined, from: string): Request
       start: existing.start ?? 540,
       end: existing.end ?? 1020,
       notes: existing.notes,
+      dueDate: existing.dueDate,
+      lateStartCertified: existing.lateStartCertified,
+      extensionWeeks: existing.extensionWeeks,
     };
   }
   return { type: "Annual leave", from, to: from, allDay: true, start: 540, end: 780, notes: "" };
@@ -68,6 +72,14 @@ function RequestForm({ requestId, from, onDone }: { requestId?: string; from?: s
     initialInput(existing, from ?? (calendarDate >= today ? calendarDate : today)),
   );
   const set = <K extends keyof RequestInput>(k: K, v: RequestInput[K]) => setForm((f) => ({ ...f, [k]: v }));
+  // Maternity leave is a fixed block: 14 weeks plus any extension, so its end follows the start
+  const setMaternity = (patch: Partial<RequestInput>) =>
+    setForm((f) => {
+      const next = { ...f, ...patch };
+      return next.type === "Maternity" && next.from ? { ...next, to: maternityEnd(next.from, next.extensionWeeks) } : next;
+    });
+  // Requests saved before the due date was asked for can still be edited without one
+  const legacyMaternity = existing?.type === "Maternity" && !existing.dueDate;
 
   const stats = useMemo(
     () => computeLeaveStats({ requests: requests.filter((r) => r.id !== requestId), settings, holidays, profile: leaveProfile }, today),
@@ -76,8 +88,10 @@ function RequestForm({ requestId, from, onDone }: { requestId?: string; from?: s
   const measured = measure(form);
 
   const clash = overlappingRequest(requests, form, requestId);
+  const maternity = form.type === "Maternity" ? maternityError(form, legacyMaternity) : null;
   const error =
-    form.allDay && form.to < form.from
+    maternity ??
+    (form.allDay && form.to < form.from
       ? "End date must be on or after the start date."
       : !form.allDay && form.end <= form.start
         ? "End time must be after the start time."
@@ -87,12 +101,11 @@ function RequestForm({ requestId, from, onDone }: { requestId?: string; from?: s
             ? `You already have ${clash.type.toLowerCase()} ${clash.status === "approved" ? "approved" : "awaiting approval"} for ${
                 clash.from === clash.to ? formatShort(clash.from) : `${formatShort(clash.from)} – ${formatShort(clash.to)}`
               }.`
-            : null;
+            : null);
   // Sick and maternity leave never touch the allowance; family events only past the yearly free days.
   const deducted =
     form.type === "Family event" ? Math.max(0, measured.days - stats.familyLeft) : DEDUCTED[form.type] ? measured.days : 0;
   const remaining = stats.available - deducted;
-  const maternityDays = MATERNITY_WEEKS * 7;
 
   return (
     <form
@@ -117,9 +130,7 @@ function RequestForm({ requestId, from, onDone }: { requestId?: string; from?: s
             value={form.type}
             onValueChange={(v) =>
               // Maternity leave is a fixed 14-week block, so prefill its end date.
-              v === "Maternity"
-                ? setForm((f) => ({ ...f, type: v, allDay: true, to: addDays(f.from, maternityDays - 1) }))
-                : set("type", v as LeaveType)
+              v === "Maternity" ? setMaternity({ type: v, allDay: true }) : set("type", v as LeaveType)
             }
           >
             <SelectTrigger id="rq-type" className="w-full">
@@ -154,6 +165,7 @@ function RequestForm({ requestId, from, onDone }: { requestId?: string; from?: s
                 value={form.from}
                 onChange={(e) => {
                   const v = e.target.value;
+                  if (form.type === "Maternity") return setMaternity({ from: v });
                   setForm((f) => ({ ...f, from: v, to: f.to < v ? v : f.to }));
                 }}
               />
@@ -187,6 +199,17 @@ function RequestForm({ requestId, from, onDone }: { requestId?: string; from?: s
             </Field>
           </div>
         )}
+
+        {form.type === "Maternity" ? (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <MaternityFields
+              idPrefix="rq"
+              value={form}
+              dueDateRequired={!legacyMaternity}
+              onChange={(patch: MaternityDraft) => setMaternity(patch)}
+            />
+          </div>
+        ) : null}
 
         <Field label="Notes" htmlFor="rq-notes">
           <Textarea
@@ -252,7 +275,7 @@ function TypeHint({ type, range, familyLeft }: { type: LeaveType; range: string 
       : type === "Family event"
         ? `Family events aren’t deducted up to ${FAMILY_EVENT_DAYS} working days a year · ${formatDays(familyLeft)} left.`
         : type === "Maternity"
-          ? `${MATERNITY_WEEKS} weeks, starting 8 to 4 weeks before the due date. Not taken from your balance.`
+          ? `${MATERNITY_WEEKS} weeks, starting 8 to 4 weeks before the due date (2 with a doctor’s certificate). Not taken from your balance.`
           : null;
   if (!range && !rule) return null;
   return (

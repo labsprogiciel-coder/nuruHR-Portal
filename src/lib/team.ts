@@ -1,5 +1,5 @@
 import { addDays, daysInMonth, diffDays, formatShort } from "./dates";
-import { dependentChildCount, visaRenewalDue, yearsOfService } from "./labour-code";
+import { breastfeedingPeriod, dependentChildCount, visaRenewalDue, yearsOfService } from "./labour-code";
 import { computeLeaveStats, type LeaveStats } from "./leave";
 import { computePayslip } from "./payroll";
 import type { AppState, Employee, PayrollRun, TeamRequest } from "./types";
@@ -173,7 +173,7 @@ export type HrAlert = {
   id: string;
   employeeId: string;
   date: string;
-  kind: "contract-end" | "contract-ended" | "trial-end" | "visa-renewal" | "anniversary" | "departure";
+  kind: "contract-end" | "contract-ended" | "trial-end" | "visa-renewal" | "anniversary" | "departure" | "breastfeeding-end";
   label: string;
 };
 
@@ -187,10 +187,11 @@ export function fixedTermOverrun(e: Pick<Employee, "contract" | "contractEnd" | 
 }
 
 /**
- * Contract ends, trial periods ending, work visas due and work anniversaries in the next
- * `withinDays`; also fixed-term contracts that have already ended while the person kept working.
+ * Contract ends, trial periods ending, work visas due, breastfeeding breaks ending (art. 172, read
+ * from `requests`) and work anniversaries in the next `withinDays`; also fixed-term contracts that
+ * have already ended while the person kept working.
  */
-export function hrAlerts(list: Employee[], today: string, withinDays = 60): HrAlert[] {
+export function hrAlerts(list: Employee[], today: string, withinDays = 60, requests: TeamRequest[] = []): HrAlert[] {
   const until = addDays(today, withinDays);
   const soon = (d?: string): d is string => !!d && d >= today && d <= until;
   const alerts: HrAlert[] = [];
@@ -223,6 +224,10 @@ export function hrAlerts(list: Employee[], today: string, withinDays = 60): HrAl
     // Working on past the trial without a written renewal makes the contract permanent (art. 51)
     if (soon(e.trialEnd) && trialStatus(e, today) === "running") {
       alerts.push({ id: `${e.id}-trial`, employeeId: e.id, date: e.trialEnd, kind: "trial-end", label: "Trial ends · without a written decision, they become permanent" });
+    }
+    const breastfeeding = breastfeedingPeriod(requests.filter((r) => r.employeeId === e.id), today);
+    if (breastfeeding && soon(breastfeeding.until)) {
+      alerts.push({ id: `${e.id}-breastfeeding`, employeeId: e.id, date: breastfeeding.until, kind: "breastfeeding-end", label: "Breastfeeding breaks end" });
     }
     const years = yearsOfService(e.startDate, until);
     const anniversary = `${Number(e.startDate.slice(0, 4)) + years}${e.startDate.slice(4)}`;

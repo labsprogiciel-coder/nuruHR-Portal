@@ -6,9 +6,10 @@ import { CheckIcon, XIcon } from "lucide-react";
 import { Field } from "@/components/dialogs/field";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { formatLong, formatShort, formatTimeRange } from "@/lib/dates";
-import { CDD_MAX_CONTRACTS, DEDUCTED, FAMILY_EVENT_DAYS, fixedTermAtLimit, fixedTermCount } from "@/lib/labour-code";
+import { birthCheck, CDD_MAX_CONTRACTS, DEDUCTED, FAMILY_EVENT_DAYS, fixedTermAtLimit, fixedTermCount, MATERNITY_WEEKS } from "@/lib/labour-code";
 import { formatDays, LEAVE_COLORS, type LeaveStats } from "@/lib/leave";
 import { allRequests, employeeLeaveStats, employees as withProfile, isCurrent } from "@/lib/team";
 import type { Employee, TeamRequest } from "@/lib/types";
@@ -91,10 +92,16 @@ export function dateRange(r: Pick<TeamRequest, "from" | "to">) {
   return r.from === r.to ? formatLong(r.from) : `${formatShort(r.from)} – ${formatShort(r.to)}, ${r.to.slice(0, 4)}`;
 }
 
+/** "Not deducted · 14 weeks", plus " + 2 weeks" when extended for a certified illness. */
+export function maternityNote(r: Pick<TeamRequest, "extensionWeeks">) {
+  const ext = r.extensionWeeks ?? 0;
+  return `Not deducted · ${MATERNITY_WEEKS} weeks${ext ? ` + ${ext} ${ext === 1 ? "week" : "weeks"}` : ""}`;
+}
+
 /** What approving this request does to the employee's balance, per the Labour Code. */
 export function balanceNote(r: TeamRequest, stats: LeaveStats | undefined) {
   if (r.type === "Sick") return "Not deducted · needs a medical certificate";
-  if (r.type === "Maternity") return "Not deducted · 14 weeks";
+  if (r.type === "Maternity") return maternityNote(r);
   if (!stats) return null;
   // Pending requests are already counted in the stats, so these are the figures after approval.
   if (r.type === "Family event") {
@@ -211,6 +218,14 @@ export function TeamRequestDialog({
     ["From", formatLong(r.from)],
     ["To", formatLong(r.to)],
     ...(!r.allDay && r.start !== undefined && r.end !== undefined ? ([["Hours", formatTimeRange(r.start, r.end, timeFormat)]] as [string, React.ReactNode][]) : []),
+    ...(r.type === "Maternity"
+      ? ([
+          ["Due date", r.dueDate ? formatLong(r.dueDate) : "Not given"],
+          ...(r.lateStartCertified ? [["Later start", "Doctor’s certificate (art. 169)"]] : []),
+          ...(r.extensionWeeks ? [["Extension", `${r.extensionWeeks} ${r.extensionWeeks === 1 ? "week" : "weeks"} · certified illness`]] : []),
+          ...(r.birthDate ? [["Birth", formatLong(r.birthDate)]] : []),
+        ] as [string, React.ReactNode][])
+      : []),
     ["Submitted", formatLong(r.submittedAt.slice(0, 10))],
     ...(balance ? ([["Balance", balance]] as [string, React.ReactNode][]) : []),
     ...(r.status === "declined" && r.declineReason ? ([["Reason given", r.declineReason]] as [string, React.ReactNode][]) : []),
@@ -234,6 +249,7 @@ export function TeamRequestDialog({
             </div>
           ))}
         </dl>
+        {r.type === "Maternity" && r.status === "approved" ? <BirthSection request={r} /> : null}
         <DialogFooter className="-mx-5 -mb-5 bg-app px-5 py-3">
           {employee ? (
             <Button asChild className="sm:mr-auto">
@@ -270,6 +286,55 @@ export function TeamRequestDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * On an approved maternity leave: HR records the birth, then sees what it means for the end of
+ * the leave (art. 169 al. 3, art. 171), as information, with a button to set the end.
+ */
+function BirthSection({ request: r }: { request: TeamRequest }) {
+  const update = useAppStore((s) => s.updateMaternity);
+  const today = useToday();
+  const [date, setDate] = useState(r.birthDate ?? "");
+  const check = birthCheck(r);
+  // A birth before the leave starts is the early birth art. 169 al. 3 covers: record it, and flag it
+  const beforeStart = !!date && date < r.from;
+  return (
+    <section aria-label="Birth" className="grid gap-3 rounded-lg border border-hairline bg-app p-3.5">
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(ev) => {
+          ev.preventDefault();
+          if (date) update(r.id, { birthDate: date });
+        }}
+      >
+        <Field label="Date of birth" htmlFor={`birth-${r.id}`} className="min-w-40 flex-1">
+          <Input id={`birth-${r.id}`} type="date" max={today} value={date} onChange={(ev) => setDate(ev.target.value)} />
+        </Field>
+        <Button type="submit" size="sm" className="h-9" disabled={!date || date === r.birthDate}>
+          Record the birth
+        </Button>
+      </form>
+      {beforeStart ? (
+        <p className="t-12 leading-[1.4] text-fg">Born before the leave started; check the start date.</p>
+      ) : null}
+      {check.tooLongUntil ? (
+        <p className="t-12 leading-[1.4] text-fg">
+          Leave after the birth is limited to 10 weeks (art. 169). It should end on {formatLong(check.tooLongUntil)}.
+        </p>
+      ) : null}
+      {check.earliestReturn ? (
+        <p className="t-12 leading-[1.4] text-fg">
+          She can&rsquo;t work in the 6 weeks after the birth, even if she agrees (art. 171). Earliest return: {formatLong(check.earliestReturn)}.
+        </p>
+      ) : null}
+      {check.adjustedEnd ? (
+        <Button type="button" size="sm" className="w-fit" onClick={() => update(r.id, { to: check.adjustedEnd! })}>
+          Adjust the end date
+        </Button>
+      ) : null}
+    </section>
   );
 }
 
