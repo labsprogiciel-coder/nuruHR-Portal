@@ -10,8 +10,10 @@ const STYLES: Record<LeaveStatus, { label: string; tone: string }> = {
   cancelled: { label: "Cancelled", tone: "neutral" },
 };
 
-export function StatusBadge({ status, className }: { status: LeaveStatus; className?: string }) {
-  const { label, tone } = STYLES[status];
+/** `label` replaces the default wording, when a caller needs its own word. */
+export function StatusBadge({ status, label: custom, className }: { status: LeaveStatus; label?: string; className?: string }) {
+  const { tone } = STYLES[status];
+  const label = custom ?? STYLES[status].label;
   return (
     <span
       className={cn("inline-flex h-[22px] shrink-0 items-center gap-1 rounded-[6px] border pr-1.5 pl-1", className)}

@@ -1,5 +1,6 @@
+import { withDerivedCounts } from "./family";
 import { freezeRuns } from "./team";
-import type { AppState, Asset, Employee, TeamRequest } from "./types";
+import type { AppState, Asset, Dependent, Employee, TeamRequest } from "./types";
 
 /** The calendar opens on the week shown in the design, with Tue Nov 10 selected. */
 export const DESIGN_DATE = "2026-11-10";
@@ -7,7 +8,7 @@ export const DESIGN_DATE = "2026-11-10";
 /** Used only for server rendering; the browser swaps in the real date on hydration. */
 export const SERVER_TODAY = "2026-10-26";
 
-export const STATE_VERSION = 10;
+export const STATE_VERSION = 11;
 
 const h = (hours: number, minutes = 0) => hours * 60 + minutes;
 
@@ -30,8 +31,10 @@ export const withSeedPayouts = (team: Employee[]) => team.map((e) => (e.payout |
 
 export function createSeed(): AppState {
   const seed = seedData();
+  // Each employee's dependent count comes from the family register.
+  const team = withDerivedCounts(withSeedPayouts(seed.team), seed.dependents);
   // September and October are closed: their payslips are frozen like any validated month.
-  return { ...seed, team: withSeedPayouts(seed.team), payrollRuns: freezeRuns(seed.payrollRuns, seed.team) };
+  return { ...seed, team, payrollRuns: freezeRuns(seed.payrollRuns, team) };
 }
 
 function seedData(): AppState {
@@ -433,14 +436,14 @@ function seedData(): AppState {
     // The company the admin view manages. "emp-me" is the signed-in user: identity from
     // `profile`, requests from `requests`; the rest is their HR file.
     team: [
-      emp("emp-me", "Aminata Ouédraogo", "Product Designer", "Design", "Issouf Sawadogo", "Ouagadougou", "2023-09-01", "CDI", 850_000, 1, { carryoverDays: 4, allowances: { housing: 100_000, transport: 25_000 } }),
-      emp("emp-mariam", "Mariam Traoré", "Managing Director", "Management", "—", "Ouagadougou", "2015-01-05", "CDI", 2_100_000, 3, { executive: true, allowances: { housing: 250_000, transport: 50_000, function: 150_000 } }),
-      emp("emp-issouf", "Issouf Sawadogo", "Head of Product", "Product", "Mariam Traoré", "Ouagadougou", "2004-03-01", "CDI", 1_450_000, 4, { carryoverDays: 6, executive: true, allowances: { housing: 150_000, transport: 40_000, function: 75_000 } }),
-      emp("emp-boukary", "Boukary Compaoré", "Software Engineer", "Engineering", "Issouf Sawadogo", "Ouagadougou", "2021-06-14", "CDI", 950_000, 2, { carryoverDays: 2, allowances: { housing: 100_000, transport: 25_000 } }),
-      emp("emp-salimata", "Salimata Zongo", "Accountant", "Finance", "Mariam Traoré", "Ouagadougou", "2019-02-01", "CDI", 780_000, 2, { executive: true, allowances: { housing: 80_000, transport: 25_000 } }),
-      emp("emp-ousmane", "Ousmane Kaboré", "Sales Representative", "Sales", "Mariam Traoré", "Bobo-Dioulasso", "2025-11-17", "CDD", 450_000, 0, { contractEnd: "2026-12-31", allowances: { transport: 30_000, other: 20_000 } }),
-      emp("emp-rasmata", "Rasmata Ilboudo", "Customer Support Agent", "Operations", "Salimata Zongo", "Ouagadougou", "2026-09-01", "CDI", 380_000, 1, { trialEnd: "2026-11-30", allowances: { transport: 20_000 } }),
-      emp("emp-yacouba", "Yacouba Ouattara", "Data Intern", "Engineering", "Boukary Compaoré", "Ouagadougou", "2026-07-01", "Intern", 150_000, 0, { contractEnd: "2026-12-20" }),
+      emp("emp-me", "Aminata Ouédraogo", "Product Designer", "Design", "Issouf Sawadogo", "Ouagadougou", "2023-09-01", "CDI", 850_000, { carryoverDays: 4, allowances: { housing: 100_000, transport: 25_000 } }),
+      emp("emp-mariam", "Mariam Traoré", "Managing Director", "Management", "—", "Ouagadougou", "2015-01-05", "CDI", 2_100_000, { executive: true, allowances: { housing: 250_000, transport: 50_000, function: 150_000 } }),
+      emp("emp-issouf", "Issouf Sawadogo", "Head of Product", "Product", "Mariam Traoré", "Ouagadougou", "2004-03-01", "CDI", 1_450_000, { carryoverDays: 6, executive: true, allowances: { housing: 150_000, transport: 40_000, function: 75_000 } }),
+      emp("emp-boukary", "Boukary Compaoré", "Software Engineer", "Engineering", "Issouf Sawadogo", "Ouagadougou", "2021-06-14", "CDI", 950_000, { carryoverDays: 2, allowances: { housing: 100_000, transport: 25_000 } }),
+      emp("emp-salimata", "Salimata Zongo", "Accountant", "Finance", "Mariam Traoré", "Ouagadougou", "2019-02-01", "CDI", 780_000, { executive: true, allowances: { housing: 80_000, transport: 25_000 } }),
+      emp("emp-ousmane", "Ousmane Kaboré", "Sales Representative", "Sales", "Mariam Traoré", "Bobo-Dioulasso", "2025-11-17", "CDD", 450_000, { contractEnd: "2026-12-31", allowances: { transport: 30_000, other: 20_000 } }),
+      emp("emp-rasmata", "Rasmata Ilboudo", "Customer Support Agent", "Operations", "Salimata Zongo", "Ouagadougou", "2026-09-01", "CDI", 380_000, { trialEnd: "2026-11-30", allowances: { transport: 20_000 } }),
+      emp("emp-yacouba", "Yacouba Ouattara", "Data Intern", "Engineering", "Boukary Compaoré", "Ouagadougou", "2026-07-01", "Intern", 150_000, { contractEnd: "2026-12-20" }),
     ],
     teamRequests: [
       teamReq("tr-1", "emp-issouf", "approved", "Annual leave", "2026-10-26", "2026-11-06", 10, "Family trip to Bobo-Dioulasso · Oct 31 and Nov 1 are holidays", "2026-10-02"),
@@ -476,6 +479,34 @@ function seedData(): AppState {
       { id: "adv-1", employeeId: "emp-rasmata", amount: 150_000, date: "2026-10-20", installment: 50_000, firstMonth: "2026-11", note: "Rent deposit" },
       { id: "adv-2", employeeId: "emp-ousmane", amount: 100_000, date: "2026-10-28", installment: 25_000, firstMonth: "2026-11" },
     ],
+    // The family register. Counts match the earlier figures (Aminata 1, Mariam 3, Issouf 4,
+    // Boukary 2, Salimata 2, Rasmata 1) so seeded payroll is unchanged: Boukary's newborn is
+    // still waiting for approval and Salimata's husband isn't counted for IUTS. Mariam's eldest
+    // is past the review age, to show the prompt.
+    dependents: [
+      dep("dep-1", "emp-me", "Kadiatou Ouédraogo", "child", "2019-04-12", { proof: { fileName: "Acte de naissance - Kadiatou.pdf", addedAt: "2023-09-04T09:00:00.000Z" } }),
+      dep("dep-2", "emp-mariam", "Adama Traoré", "spouse", "1978-02-17", { proof: { fileName: "Acte de mariage - Traore.pdf", addedAt: "2015-01-12T09:00:00.000Z" } }),
+      dep("dep-3", "emp-mariam", "Fatoumata Traoré", "child", "2010-06-03"),
+      dep("dep-4", "emp-mariam", "Moussa Traoré", "child", "2003-09-21", { note: "Student at Université Joseph Ki-Zerbo" }),
+      dep("dep-5", "emp-issouf", "Clarisse Sawadogo", "spouse", "1982-11-30"),
+      dep("dep-6", "emp-issouf", "Rodrigue Sawadogo", "child", "2008-01-15"),
+      dep("dep-7", "emp-issouf", "Nadège Sawadogo", "child", "2011-05-30"),
+      dep("dep-8", "emp-issouf", "Wendkouni Sawadogo", "child", "2016-10-08"),
+      dep("dep-9", "emp-boukary", "Mariétou Compaoré", "spouse", "1994-07-22"),
+      dep("dep-10", "emp-boukary", "Ismaël Compaoré", "child", "2022-02-11"),
+      dep("dep-11", "emp-boukary", "Aïcha Compaoré", "child", "2026-10-14", {
+        status: "declared",
+        declaredBy: "employee",
+        declaredAt: "2026-10-22T08:30:00.000Z",
+        decidedAt: undefined,
+        proof: { fileName: "Acte de naissance - Aicha Compaore.pdf", addedAt: "2026-10-22T08:30:00.000Z" },
+        note: "Born at CHU Yalgado Ouédraogo",
+      }),
+      dep("dep-12", "emp-salimata", "Ange Zongo", "child", "2014-07-19"),
+      dep("dep-13", "emp-salimata", "Habibou Zongo", "other", undefined, { note: "Her mother, lives with the family" }),
+      dep("dep-14", "emp-salimata", "Hamidou Zongo", "spouse", "1986-03-08", { countsForIuts: false, note: "HR decision: not counted for IUTS" }),
+      dep("dep-15", "emp-rasmata", "Josué Ilboudo", "child", "2021-12-05"),
+    ],
     // Company equipment: what each person holds, plus stock and repairs.
     assets: [
       asset("as-1", "Laptop", "Dell Latitude 5440", "SN DL5440-7Q2K9", "emp-me", "2023-09-01", "Good", 650_000, "2023-08-20"),
@@ -505,7 +536,6 @@ function emp(
   startDate: string,
   contract: Employee["contract"],
   monthlySalary: number,
-  dependents: number,
   extra: Partial<Employee> = {},
 ): Employee {
   const slug = name
@@ -532,8 +562,33 @@ function emp(
     contract,
     monthlySalary,
     cnssNumber: `BF-${startDate.slice(0, 4)}-${String(n % 100_000).padStart(5, "0")}`,
-    dependents,
+    // Set from the family register by createSeed
+    dependents: 0,
     carryoverDays: 0,
+    ...extra,
+  };
+}
+
+function dep(
+  id: string,
+  employeeId: string,
+  fullName: string,
+  relationship: Dependent["relationship"],
+  birthDate: string | undefined,
+  extra: Partial<Dependent> = {},
+): Dependent {
+  return {
+    id,
+    employeeId,
+    fullName,
+    relationship,
+    birthDate,
+    status: "approved",
+    countsForIuts: true,
+    healthCover: true,
+    declaredBy: "hr",
+    declaredAt: "2026-01-05T09:00:00.000Z",
+    decidedAt: "2026-01-05T09:00:00.000Z",
     ...extra,
   };
 }

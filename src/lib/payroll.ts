@@ -79,6 +79,8 @@ export type Payslip = {
   /** Taxable income after the exempt allowances, CNSS and the flat deduction, rounded down to the hundred */
   taxable: number;
   iutsBeforeReduction: number;
+  /** Dependents counted for the family reduction; absent on payslips frozen before it was kept */
+  dependents?: number;
   familyReduction: number;
   iuts: number;
   /** Net salary: gross − employee CNSS − IUTS */
@@ -173,6 +175,7 @@ export function computePayslip(
     abatement,
     taxable,
     iutsBeforeReduction,
+    dependents: e.dependents,
     familyReduction,
     iuts: iutsDue,
     net,

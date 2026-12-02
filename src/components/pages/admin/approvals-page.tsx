@@ -5,8 +5,11 @@ import { InboxIcon, SearchIcon, SearchXIcon } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { plural } from "@/lib/leave";
-import type { LeaveStatus } from "@/lib/types";
+import { relationshipLabel } from "@/lib/family";
+import type { Dependent, LeaveStatus, TeamRequest } from "@/lib/types";
+import { useAppStore } from "@/stores/app-store";
 import { Card, EmptyState, PageHeader, PageRoot } from "@/components/pages/shared/page-chrome";
+import { FamilyApprovalRow } from "./family";
 import { ApprovalRow, useTeam } from "./shared";
 
 type Filter = Extract<LeaveStatus, "pending" | "approved" | "declined"> | "all";
@@ -17,34 +20,62 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: "all", label: "All" },
 ];
 
+/** Family declarations use the leave filters: a declaration is "Waiting", a rejected one "Declined". */
+const FAMILY_FILTER: Record<Dependent["status"], Exclude<Filter, "all">> = { declared: "pending", approved: "approved", rejected: "declined" };
+
+/** One line in the list: a leave request or a family declaration, with what it sorts by. */
+type Row =
+  | { kind: "leave"; id: string; status: Exclude<Filter, "all">; soonest: string; submitted: string; request: TeamRequest }
+  | { kind: "family"; id: string; status: Exclude<Filter, "all">; soonest: string; submitted: string; dependent: Dependent };
+
 export function ApprovalsPage() {
   const { employees, byId, stats, requests } = useTeam();
+  const dependents = useAppStore((s) => s.dependents);
   const [filter, setFilter] = useState<Filter>("pending");
   const [query, setQuery] = useState("");
 
-  const counts = useMemo(() => {
-    const c: Record<Filter, number> = { pending: 0, approved: 0, declined: 0, all: 0 };
+  // Leave requests, and the family members employees declared themselves (HR's own additions
+  // are approved as they're made, so there is nothing to review).
+  const all = useMemo(() => {
+    const list: Row[] = [];
     for (const r of requests) {
       if (r.status === "cancelled") continue;
+      list.push({ kind: "leave", id: r.id, status: r.status, soonest: r.from, submitted: r.submittedAt, request: r });
+    }
+    for (const d of dependents) {
+      if (d.declaredBy !== "employee" || !byId.has(d.employeeId)) continue;
+      list.push({ kind: "family", id: d.id, status: FAMILY_FILTER[d.status], soonest: d.declaredAt.slice(0, 10), submitted: d.declaredAt, dependent: d });
+    }
+    return list;
+  }, [requests, dependents, byId]);
+
+  const counts = useMemo(() => {
+    const c: Record<Filter, number> = { pending: 0, approved: 0, declined: 0, all: 0 };
+    for (const r of all) {
       c[r.status] += 1;
       c.all += 1;
     }
     return c;
-  }, [requests]);
+  }, [all]);
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = requests.filter((r) => {
-      if (r.status === "cancelled" || (filter !== "all" && r.status !== filter)) return false;
+    const list = all.filter((r) => {
+      if (filter !== "all" && r.status !== filter) return false;
       if (!q) return true;
-      const e = byId.get(r.employeeId);
-      return [e?.name, e?.department, r.type, r.notes].some((v) => v?.toLowerCase().includes(q));
+      const e = byId.get(r.kind === "leave" ? r.request.employeeId : r.dependent.employeeId);
+      const fields =
+        r.kind === "leave"
+          ? [r.request.type, r.request.notes]
+          : ["family", r.dependent.fullName, relationshipLabel(r.dependent.relationship), r.dependent.note];
+      return [e?.name, e?.department, ...fields].some((v) => v?.toLowerCase().includes(q));
     });
-    // Waiting: soonest leave first, so nothing starts before it's decided. Otherwise: newest first.
+    // Waiting: soonest leave first, so nothing starts before it's decided (family declarations by
+    // the day they were sent). Otherwise: newest first.
     return filter === "pending"
-      ? list.sort((a, b) => a.from.localeCompare(b.from))
-      : list.sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
-  }, [requests, filter, query, byId]);
+      ? list.sort((a, b) => a.soonest.localeCompare(b.soonest))
+      : list.sort((a, b) => b.submitted.localeCompare(a.submitted));
+  }, [all, filter, query, byId]);
 
   return (
     <PageRoot>
@@ -53,7 +84,7 @@ export function ApprovalsPage() {
         description={
           counts.pending
             ? `${plural(counts.pending, "request", "requests")} waiting across ${plural(employees.length, "employee", "employees")}`
-            : "Every leave request has been reviewed"
+            : "Every leave request and family declaration has been reviewed"
         }
       />
 
@@ -74,7 +105,7 @@ export function ApprovalsPage() {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search name, department, type"
+            placeholder="Search name, department, type, family"
             aria-label="Search requests"
             className="h-9 w-64 pl-8 max-md:h-10 max-md:w-full max-md:text-[16px]"
           />
@@ -85,19 +116,23 @@ export function ApprovalsPage() {
         <Card>
           {rows.length === 0 ? (
             query ? (
-              <EmptyState icon={<SearchXIcon />} title="No requests match" hint="Try another name or leave type." />
+              <EmptyState icon={<SearchXIcon />} title="No requests match" hint="Try another name, leave type or family member." />
             ) : (
               <EmptyState
                 icon={<InboxIcon />}
                 title={filter === "pending" ? "You're all caught up" : "Nothing here yet"}
-                hint={filter === "pending" ? "New leave requests will show up here." : undefined}
+                hint={filter === "pending" ? "New leave requests and family declarations will show up here." : undefined}
               />
             )
           ) : (
             <ul className="divide-y divide-subtle">
-              {rows.map((r) => (
-                <ApprovalRow key={r.id} request={r} employee={byId.get(r.employeeId)} stats={stats.get(r.employeeId)} />
-              ))}
+              {rows.map((r) =>
+                r.kind === "leave" ? (
+                  <ApprovalRow key={r.id} request={r.request} employee={byId.get(r.request.employeeId)} stats={stats.get(r.request.employeeId)} />
+                ) : (
+                  <FamilyApprovalRow key={r.id} dependent={r.dependent} employee={byId.get(r.dependent.employeeId)} />
+                ),
+              )}
             </ul>
           )}
         </Card>
