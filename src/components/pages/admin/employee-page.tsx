@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   ArrowLeftIcon,
   CalendarX2Icon,
@@ -91,11 +91,12 @@ export function EmployeePage({ id }: { id: string }) {
   const [addingLeave, setAddingLeave] = useState(false);
   const assets = useMemo(() => allAssets.filter((a) => a.employeeId === id), [allAssets, id]);
   const [assigning, setAssigning] = useState<Asset | null>(null);
-  const [picked, setPicked] = useState<{ tab: Tab; hash: Tab | null } | null>(null);
+  const [picked, setPicked] = useState<Tab | null>(null);
   const linked = useSyncExternalStore(subscribeHash, hashTab, () => null);
-  // The section picked here, unless a link has since pointed somewhere else
-  const tab: Tab = picked && picked.hash === linked ? picked.tab : (linked ?? "info");
-  const setTab = (t: Tab) => setPicked({ tab: t, hash: linked });
+  // A section picked here holds until the next link (hash change), which then decides
+  useEffect(() => subscribeHash(() => setPicked(null)), []);
+  const tab: Tab = picked ?? linked ?? "info";
+  const setTab = (t: Tab) => setPicked(t);
   const family = useAppStore((s) => s.dependents);
   const benefits = useAppStore((s) => s.benefits);
   const myDocuments = useAppStore((s) => s.documents);

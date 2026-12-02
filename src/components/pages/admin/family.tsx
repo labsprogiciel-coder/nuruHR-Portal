@@ -407,6 +407,7 @@ export function DependentDialog({
                 placeholder="e.g. Awa Ouédraogo"
                 value={draft.fullName}
                 onChange={(ev) => set("fullName", ev.target.value)}
+                aria-required
                 aria-invalid={!!err("fullName")}
               />
             </Field>
@@ -436,6 +437,7 @@ export function DependentDialog({
                 max={today}
                 value={draft.birthDate}
                 onChange={(ev) => set("birthDate", ev.target.value)}
+                aria-required={child}
                 aria-invalid={!!err("birthDate")}
               />
             </Field>

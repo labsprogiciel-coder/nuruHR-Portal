@@ -578,7 +578,13 @@ function PayslipDialog({
               </DialogTitle>
               <DialogDescription className="t-14">
                 {e.jobTitle} · {e.executive ? "executive" : "staff"} ·{" "}
-                <Link href={familyHref(e.id)} className="text-brand hover-fine:underline" title="Dependents counted for IUTS, from the family register">
+                <Link
+                  href={familyHref(e.id)}
+                  target="_blank"
+                  rel="noopener"
+                  className="text-brand hover-fine:underline"
+                  title="Dependents counted for IUTS, from the family register (opens in a new tab, so this payslip keeps your changes)"
+                >
                   {plural(s.dependents ?? e.dependents, "dependent", "dependents")}
                 </Link>{" "}
                 · CNSS {e.cnssNumber || "—"}

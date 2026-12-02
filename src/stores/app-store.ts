@@ -733,10 +733,21 @@ export const useAppStore = create<AppStore>()(
         const d = get().dependents.find((x) => x.id === id);
         if (!d) return;
         set((s) => withRegister(s, s.dependents.filter((x) => x.id !== id)));
+        // Undo only while the register is exactly as this removal left it: after Ctrl+Z or any
+        // later change, putting back this copy could duplicate it or undo newer edits.
+        const after = get().dependents;
         toast("Removed from the family", {
           description: d.fullName,
-          // Ctrl+Z may already have put it back
-          action: { label: "Undo", onClick: () => set((s) => (s.dependents.some((x) => x.id === d.id) ? {} : withRegister(s, [...s.dependents, d]))) },
+          action: {
+            label: "Undo",
+            onClick: () => {
+              if (get().dependents !== after) {
+                toast("Can't undo this removal", { description: "The family register has changed since." });
+                return;
+              }
+              set((s) => withRegister(s, [...s.dependents, d]));
+            },
+          },
         });
       },
       addHoliday: (date, name) => {
