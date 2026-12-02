@@ -42,7 +42,8 @@ export const PAYROLL_RULES = {
     } as Partial<Record<AllowanceKind, { share: number; cap: number }>>,
   },
   time: {
-    // 40-hour week: 40 × 52 ÷ 12. Overtime premiums for the first hours and beyond. To verify.
+    // 40-hour week (Labour Code art. 154): 40 × 52 ÷ 12. The overtime premiums are set by regulation,
+    // not by the Code (art. 155), so they stay unverified until checked against that text.
     verified: false,
     monthlyHours: 173.33,
     overtime: { first: 0.15, beyond: 0.35 },
