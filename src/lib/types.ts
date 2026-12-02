@@ -153,6 +153,8 @@ export type Benefit = {
 
 export type Workspace = { id: string; name: string };
 
+export type Sex = "female" | "male";
+
 /** CDI: permanent · CDD: fixed-term · Apprentice/Intern: training contracts */
 export type ContractType = "CDI" | "CDD" | "Apprentice" | "Intern";
 
@@ -179,6 +181,10 @@ export type Employee = {
   /** Gross monthly salary in FCFA */
   monthlySalary: number;
   cnssNumber: string;
+  /** Optional; used for the young-mother leave bonus (art. 182). Unknown means it doesn't apply. */
+  sex?: Sex;
+  /** Date of birth, YYYY-MM-DD; optional, used for the young-mother leave bonus (art. 182) */
+  birthDate?: string;
   /**
    * How many dependents count for IUTS. Derived from the family register (`AppState.dependents`:
    * approved and marked "counts for IUTS"); the store recomputes it, so don't set it by hand.

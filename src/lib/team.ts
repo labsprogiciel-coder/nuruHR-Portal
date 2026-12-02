@@ -1,5 +1,5 @@
 import { addDays, daysInMonth, diffDays } from "./dates";
-import { yearsOfService } from "./labour-code";
+import { dependentChildCount, yearsOfService } from "./labour-code";
 import { computeLeaveStats, type LeaveStats } from "./leave";
 import { computePayslip } from "./payroll";
 import type { AppState, Employee, PayrollRun, TeamRequest } from "./types";
@@ -7,7 +7,7 @@ import type { AppState, Employee, PayrollRun, TeamRequest } from "./types";
 /** The signed-in user's employee id: their profile and own requests stand in for this record. */
 export const ME = "emp-me";
 
-type TeamState = Pick<AppState, "team" | "teamRequests" | "requests" | "profile" | "settings" | "holidays">;
+type TeamState = Pick<AppState, "team" | "teamRequests" | "requests" | "profile" | "settings" | "holidays" | "dependents">;
 
 /** The team with the signed-in user's identity taken from their profile. */
 export function employees(s: Pick<TeamState, "team" | "profile">): Employee[] {
@@ -24,6 +24,8 @@ export function employees(s: Pick<TeamState, "team" | "profile">): Employee[] {
           manager: s.profile.manager,
           location: s.profile.location,
           startDate: s.profile.startDate,
+          // One birth date for the signed-in user: the Personal details "Birthday"
+          birthDate: s.profile.birthday || undefined,
         }
       : e,
   );
@@ -137,6 +139,7 @@ export function allRequests(s: Pick<TeamState, "requests" | "teamRequests">): Te
 /**
  * An employee's leave balance under the Labour Code. Everyone shares the company's yearly
  * allowance (Settings); carryover is per person, and the user's own comes from Settings.
+ * The young-mother bonus (art. 182) reads their sex, birth date and approved children.
  */
 export function employeeLeaveStats(e: Employee, s: TeamState, today: string): LeaveStats {
   const own = e.id === ME;
@@ -145,7 +148,7 @@ export function employeeLeaveStats(e: Employee, s: TeamState, today: string): Le
       requests: own ? s.requests : s.teamRequests.filter((r) => r.employeeId === e.id),
       settings: own ? s.settings : { ...s.settings, carryoverDays: e.carryoverDays },
       holidays: s.holidays,
-      profile: { startDate: e.startDate },
+      profile: { startDate: e.startDate, sex: e.sex, birthDate: e.birthDate, children: dependentChildCount(s.dependents, e.id) },
     },
     today,
   );

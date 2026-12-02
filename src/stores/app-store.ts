@@ -664,10 +664,10 @@ export const useAppStore = create<AppStore>()(
           const team = s.team.map((x) => (x.id === id ? next : x));
           if (id !== ME) return { team };
           // The signed-in user's identity is read from their profile, so keep the two in step.
-          const { name, email, phone, jobTitle, department, manager, location, startDate } = next;
+          const { name, email, phone, jobTitle, department, manager, location, startDate, birthDate } = next;
           return {
             team,
-            profile: { ...s.profile, name, initials: initialsOf(name), email, phone, jobTitle, department, manager, location, startDate },
+            profile: { ...s.profile, name, initials: initialsOf(name), email, phone, jobTitle, department, manager, location, startDate, birthday: birthDate ?? "" },
           };
         });
         toast.success("Employee file updated", { description: next.name });
@@ -887,6 +887,8 @@ export const useAppStore = create<AppStore>()(
       // v9's frozen payslips for closed months that were saved without any, and v10's payout
       // details for the demo team. v11 brings the family register: a saved bare dependent
       // count becomes that many approved placeholder entries, so nobody's payroll changes.
+      // v12 adds an optional sex and birth date to employees (young-mother leave bonus,
+      // art. 182). Saved employees get neither, so the bonus doesn't apply and balances stay put.
       migrate: (persisted, version) => {
         const next: Partial<AppState> = migrateBefore8(persisted as AppState, version);
         return migrateSaved(next, version);

@@ -20,6 +20,7 @@ import { COUNTED_IN, DEDUCTED, FAMILY_EVENT_DAYS, MATERNITY_WEEKS } from "@/lib/
 import { computeLeaveStats, formatDays, LEAVE_COLORS, LEAVE_TYPES, overlappingRequest } from "@/lib/leave";
 import type { LeaveRequest, LeaveType } from "@/lib/types";
 import { useToday } from "@/hooks/use-today";
+import { useLeaveProfile } from "@/hooks/use-leave-profile";
 import { useAppStore, type RequestInput } from "@/stores/app-store";
 import { useCalendarStore } from "@/stores/calendar-store";
 import { Field } from "./field";
@@ -58,7 +59,7 @@ function RequestForm({ requestId, from, onDone }: { requestId?: string; from?: s
   const requests = useAppStore((s) => s.requests);
   const settings = useAppStore((s) => s.settings);
   const holidays = useAppStore((s) => s.holidays);
-  const startDate = useAppStore((s) => s.profile.startDate);
+  const leaveProfile = useLeaveProfile();
   const measure = useAppStore((s) => s.measureRequest);
   const submit = useAppStore((s) => s.submitRequest);
   const existing = requests.find((r) => r.id === requestId);
@@ -69,8 +70,8 @@ function RequestForm({ requestId, from, onDone }: { requestId?: string; from?: s
   const set = <K extends keyof RequestInput>(k: K, v: RequestInput[K]) => setForm((f) => ({ ...f, [k]: v }));
 
   const stats = useMemo(
-    () => computeLeaveStats({ requests: requests.filter((r) => r.id !== requestId), settings, holidays, profile: { startDate } }, today),
-    [requests, requestId, settings, holidays, startDate, today],
+    () => computeLeaveStats({ requests: requests.filter((r) => r.id !== requestId), settings, holidays, profile: leaveProfile }, today),
+    [requests, requestId, settings, holidays, leaveProfile, today],
   );
   const measured = measure(form);
 

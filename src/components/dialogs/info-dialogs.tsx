@@ -23,10 +23,12 @@ import {
   MATERNITY_EXTENSION_WEEKS,
   MATERNITY_WEEKS,
   STATUTORY_ANNUAL_DAYS,
+  YOUNG_MOTHER_DAYS_PER_CHILD,
 } from "@/lib/labour-code";
-import { computeLeaveStats, formatDays } from "@/lib/leave";
+import { computeLeaveStats, entitlementBonuses, formatDays } from "@/lib/leave";
 import { cn } from "@/lib/utils";
 import { useToday } from "@/hooks/use-today";
+import { useLeaveProfile } from "@/hooks/use-leave-profile";
 import { useAppStore } from "@/stores/app-store";
 import { useCalendarStore } from "@/stores/calendar-store";
 
@@ -140,15 +142,15 @@ export function PolicyDialog({ open, onClose }: BaseProps) {
   const requests = useAppStore((s) => s.requests);
   const settings = useAppStore((s) => s.settings);
   const holidays = useAppStore((s) => s.holidays);
-  const startDate = useAppStore((s) => s.profile.startDate);
-  const stats = computeLeaveStats({ requests, settings, holidays, profile: { startDate } }, today);
+  const leaveProfile = useLeaveProfile();
+  const stats = computeLeaveStats({ requests, settings, holidays, profile: leaveProfile }, today);
   const total = stats.contract + stats.carryover;
   const used = total - stats.available - stats.pendingDays;
 
   const sections = [
     {
       title: "Annual leave",
-      body: `The ${LABOUR_CODE.name} gives ${ANNUAL_DAYS_PER_MONTH} days per month of service — ${STATUTORY_ANNUAL_DAYS} days a year. You have ${formatDays(stats.contract)} this year${stats.seniority ? `, including ${stats.seniority} for seniority` : ""}, plus ${formatDays(stats.carryover)} carried over. Seniority adds 2 days after 20 years, 4 after 25 and 6 after 30.`,
+      body: `The ${LABOUR_CODE.name} gives ${ANNUAL_DAYS_PER_MONTH} days per month of service — ${STATUTORY_ANNUAL_DAYS} days a year. You have ${formatDays(stats.contract)} this year${entitlementBonuses(stats).length ? `, including ${entitlementBonuses(stats).join(" and ")}` : ""}, plus ${formatDays(stats.carryover)} carried over. Seniority adds 2 days after 20 years, 4 after 25 and 6 after 30; +${YOUNG_MOTHER_DAYS_PER_CHILD} days per dependent child for women under 22 (art. 182).`,
     },
     {
       title: "How days are counted",

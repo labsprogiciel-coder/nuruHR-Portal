@@ -3,8 +3,9 @@
 import Image from "next/image";
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
-import { computeLeaveStats, formatDays } from "@/lib/leave";
+import { computeLeaveStats, entitlementBonuses, formatDays } from "@/lib/leave";
 import { useToday } from "@/hooks/use-today";
+import { useLeaveProfile } from "@/hooks/use-leave-profile";
 import { useAppStore } from "@/stores/app-store";
 import { openOverlay } from "@/stores/overlay-store";
 
@@ -22,9 +23,9 @@ export function StatsPanel({ onShowPending }: { onShowPending: () => void }) {
   const requests = useAppStore((s) => s.requests);
   const settings = useAppStore((s) => s.settings);
   const holidays = useAppStore((s) => s.holidays);
-  const startDate = useAppStore((s) => s.profile.startDate);
+  const leaveProfile = useLeaveProfile();
   const today = useToday();
-  const s = useMemo(() => computeLeaveStats({ requests, settings, holidays, profile: { startDate } }, today), [requests, settings, holidays, startDate, today]);
+  const s = useMemo(() => computeLeaveStats({ requests, settings, holidays, profile: leaveProfile }, today), [requests, settings, holidays, leaveProfile, today]);
 
   const days = (n: number) => `${formatDays(n)} ${n === 1 ? "day" : "days"}`;
 
@@ -61,7 +62,7 @@ export function StatsPanel({ onShowPending }: { onShowPending: () => void }) {
       icon: "stat-per-year",
       tint: "var(--category-cyan-tint)",
       value: `${days(s.contract)} per year`,
-      caption: s.seniority ? `Incl. ${days(s.seniority)} for seniority` : "2.5 days per month of service",
+      caption: entitlementBonuses(s).length ? `Incl. ${entitlementBonuses(s).join(" and ")}` : "2.5 days per month of service",
       label: "Leave policy",
       onSelect: () => openOverlay({ kind: "policy" }),
     },

@@ -33,10 +33,11 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatTime } from "@/lib/dates";
 import { LABOUR_CODE, STATUTORY_ANNUAL_DAYS } from "@/lib/labour-code";
-import { computeLeaveStats, formatDays } from "@/lib/leave";
+import { computeLeaveStats, entitlementBonuses, formatDays } from "@/lib/leave";
 import type { Settings } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useToday } from "@/hooks/use-today";
+import { useLeaveProfile } from "@/hooks/use-leave-profile";
 import { useAppStore } from "@/stores/app-store";
 import { openOverlay } from "@/stores/overlay-store";
 import { Card, PageHeader, PageRoot } from "@/components/pages/shared/page-chrome";
@@ -297,8 +298,8 @@ function TimeOffTab() {
   const today = useToday();
   const requests = useAppStore((s) => s.requests);
   const holidays = useAppStore((s) => s.holidays);
-  const startDate = useAppStore((s) => s.profile.startDate);
-  const stats = useMemo(() => computeLeaveStats({ requests, settings, holidays, profile: { startDate } }, today), [requests, settings, holidays, startDate, today]);
+  const leaveProfile = useLeaveProfile();
+  const stats = useMemo(() => computeLeaveStats({ requests, settings, holidays, profile: leaveProfile }, today), [requests, settings, holidays, leaveProfile, today]);
   const total = stats.contract + stats.carryover;
 
   return (
@@ -336,7 +337,7 @@ function TimeOffTab() {
       <div className="flex items-center gap-4 rounded-xl border border-hairline bg-app px-4 py-3.5 max-sm:flex-wrap max-sm:gap-3">
         <div className="grid flex-1 gap-1.5 max-sm:basis-full">
           <span className="t-14 text-fg">
-            {formatDays(total)} days this year{stats.seniority ? ` (incl. ${stats.seniority} for seniority)` : ""} ·{" "}
+            {formatDays(total)} days this year{entitlementBonuses(stats).length ? ` (incl. ${entitlementBonuses(stats).join(" and ")})` : ""} ·{" "}
             {formatDays(stats.available)} available
           </span>
           <span className="t-12 text-fg-2">

@@ -38,8 +38,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatLong, monthName } from "@/lib/dates";
+import { ageLabel } from "@/lib/family";
 import { seniorityBonusDays, yearsOfService } from "@/lib/labour-code";
-import { formatDays, plural } from "@/lib/leave";
+import { entitlementBonuses, formatDays, plural } from "@/lib/leave";
 import { formatMoney } from "@/lib/money";
 import { ALLOWANCES, computePayslip, normalizeSlip } from "@/lib/payroll";
 import { printPayslip } from "@/lib/payroll-documents";
@@ -53,7 +54,7 @@ import { AddLeaveDialog } from "./add-leave-dialog";
 import { AdvancesCard } from "./advances-card";
 import { AssetActions } from "./assets-page";
 import { DepartureDialog, printWorkCertificate } from "./departure-dialog";
-import { EmployeeDialog } from "./employee-dialog";
+import { EmployeeDialog, sexLabel } from "./employee-dialog";
 import { FamilyCard, iutsSummary } from "./family";
 import { PayoutName } from "./payout-logo";
 import { ApprovalRow, ContractBadge, EmployeeAvatar, FieldList, useTeam } from "./shared";
@@ -275,6 +276,15 @@ export function EmployeePage({ id }: { id: string }) {
                 ]}
               />
             </Card>
+            <Card>
+              <CardHeader title="Personal" description="Used for the young-mother leave bonus (art. 182)" />
+              <FieldList
+                rows={[
+                  ["Sex", e.sex ? sexLabel(e.sex) : "Not given"],
+                  ["Date of birth", e.birthDate ? `${formatLong(e.birthDate)} · ${ageLabel(e.birthDate, today)}` : "Not given"],
+                ]}
+              />
+            </Card>
           </TabsContent>
 
           <TabsContent value="contact" className="grid items-start gap-4 md:gap-5 xl:grid-cols-2">
@@ -431,7 +441,7 @@ export function EmployeePage({ id }: { id: string }) {
                 icon="per-year"
                 label="Entitlement"
                 value={formatDays(s.contract)}
-                hint={s.seniority ? `Incl. ${s.seniority} for seniority` : nextBonus ? `+${seniorityBonusDays(nextBonus)} days at ${nextBonus} years` : "2.5 days per month"}
+                hint={entitlementBonuses(s).length ? `Incl. ${entitlementBonuses(s).join(" and ")}` : nextBonus ? `+${seniorityBonusDays(nextBonus)} days at ${nextBonus} years` : "2.5 days per month"}
               />
               <StatTile icon="upcoming" label="Taken and booked" value={formatDays(s.taken + s.upcoming)} hint={`${formatDays(s.upcoming)} still ahead`} />
               <StatTile icon="pending" label="Pending" value={pending} hint={pending ? `${plural(s.pendingDays, "day", "days")} held` : "Nothing to review"} />

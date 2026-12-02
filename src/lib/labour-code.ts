@@ -1,4 +1,4 @@
-import type { LeaveType } from "./types";
+import type { Dependent, Employee, LeaveType } from "./types";
 
 /**
  * Leave rules from the Burkina Faso Labour Code: Loi n° 013-2026/ALP du 6 mai 2026, promulgated by
@@ -32,8 +32,13 @@ export const MATERNITY_WEEKS = 14;
 /** It can be extended by up to 3 weeks for a certified illness caused by the pregnancy or the birth (art. 169). */
 export const MATERNITY_EXTENSION_WEEKS = 3;
 
-/** Women employees or apprentices under 22 get 2 extra working days per dependent child (art. 182). Not applied yet. */
+/**
+ * Women employees or apprentices under 22 get 2 extra working days per dependent child, and
+ * their leave pay rises with them (art. 182). See youngMotherBonusDays.
+ */
 export const YOUNG_MOTHER_DAYS_PER_CHILD = 2;
+/** The art. 182 age limit: "âgées de moins de vingt-deux ans". */
+export const YOUNG_MOTHER_AGE_LIMIT = 22;
 
 /**
  * How each leave type is counted. Annual and maternity leave run in calendar days (weekends
@@ -74,19 +79,58 @@ export function yearsOfService(startDate: string, today: string): number {
 }
 
 /**
- * Days the employee is entitled to in `today`'s calendar year: the yearly allowance, pro-rated
- * by full months of service in the year they were hired, plus the seniority bonus.
+ * Whether someone born on `birthDate` counts as "under 22" for the leave year of `today`.
+ * ASSUMPTION (to confirm with an accountant): the age is taken on 1 January of the leave year,
+ * so the bonus holds for the whole year even if she turns 22 during it. Change it here only.
  */
-export function annualEntitlement(yearlyDays: number, startDate: string | undefined, today: string) {
+export function underYoungMotherAge(birthDate: string, today: string): boolean {
+  // Full years on 1 January (yearsOfService counts whole years between two dates)
+  return yearsOfService(birthDate, `${today.slice(0, 4)}-01-01`) < YOUNG_MOTHER_AGE_LIMIT;
+}
+
+/**
+ * Her "enfants à charge" for art. 182. ASSUMPTION (to confirm with an accountant): a child in
+ * the family register that HR approved. Deliberately not tied to the "counts for IUTS" switch,
+ * which is a tax decision.
+ */
+export function dependentChildCount(dependents: Pick<Dependent, "employeeId" | "relationship" | "status">[], employeeId: string): number {
+  return dependents.filter((d) => d.employeeId === employeeId && d.relationship === "child" && d.status === "approved").length;
+}
+
+/** What the young-mother rule needs to know about someone. Unknown sex or birth date: the rule doesn't apply. */
+export type YoungMotherFacts = Partial<Pick<Employee, "sex" | "birthDate">> & { children?: number };
+
+/**
+ * Extra days under art. 182: YOUNG_MOTHER_DAYS_PER_CHILD per dependent child for a woman under
+ * 22 (see underYoungMotherAge). It applies whatever the contract type, since the article covers
+ * both employees and apprentices.
+ */
+export function youngMotherBonusDays(p: YoungMotherFacts | undefined, today: string): number {
+  if (!p || p.sex !== "female" || !p.birthDate || !p.children) return 0;
+  return underYoungMotherAge(p.birthDate, today) ? YOUNG_MOTHER_DAYS_PER_CHILD * p.children : 0;
+}
+
+/**
+ * Days the employee is entitled to in `today`'s calendar year: the yearly allowance, pro-rated
+ * by full months of service in the year they were hired, plus the seniority bonus and the
+ * young-mother bonus. Neither bonus is pro-rated in the hiring year.
+ * Both bonuses are "jours ouvrables" (working days) in the Code, while annual leave is counted in
+ * calendar days; like seniority, the young-mother days are simply added to the calendar-day
+ * allowance. That simplification is to be confirmed with an accountant.
+ */
+export function annualEntitlement(yearlyDays: number, startDate: string | undefined, today: string, mother?: YoungMotherFacts) {
   const year = Number(today.slice(0, 4));
+  // Not started by the end of the leave year: nothing yet, young-mother days included
+  const notYetHired = !!startDate && Number(startDate.slice(0, 4)) > year;
   let base = yearlyDays;
   if (startDate && Number(startDate.slice(0, 4)) === year) {
     const month = Number(startDate.slice(5, 7)) - 1;
     const fullMonths = 12 - month - (Number(startDate.slice(8, 10)) > 1 ? 1 : 0);
     base = Math.round(((yearlyDays * Math.max(0, fullMonths)) / 12) * 2) / 2;
-  } else if (startDate && Number(startDate.slice(0, 4)) > year) {
+  } else if (notYetHired) {
     base = 0;
   }
   const seniority = startDate ? seniorityBonusDays(yearsOfService(startDate, today)) : 0;
-  return { base, seniority, total: base + seniority };
+  const youngMother = notYetHired ? 0 : youngMotherBonusDays(mother, today);
+  return { base, seniority, youngMother, total: base + seniority + youngMother };
 }
