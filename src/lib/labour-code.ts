@@ -1,37 +1,38 @@
 import type { LeaveType } from "./types";
 
 /**
- * Leave rules from the Burkina Faso Labour Code (Loi n° 028-2008/AN du 13 mai 2008).
+ * Leave rules from the Burkina Faso Labour Code: Loi n° 013-2026/ALP du 6 mai 2026, promulgated by
+ * décret n° 2026-0613/PF on 25 May 2026. It repeals Loi n° 028-2008/AN (art. 440).
  * These are statutory minimums; a contract or collective agreement may be more generous,
  * which is why the yearly allowance in Settings can go above 30 days but not below.
  */
 export const LABOUR_CODE = {
   country: "Burkina Faso",
   name: "Burkina Faso Labour Code",
-  reference: "Loi n° 028-2008/AN",
+  reference: "Loi n° 013-2026/ALP",
 } as const;
 
-/** Paid leave accrues at 2.5 calendar days per month of actual service… */
+/** Paid leave accrues at 2.5 calendar days per month of actual service (art. 180)… */
 export const ANNUAL_DAYS_PER_MONTH = 2.5;
 /** …so a full year of service earns 30 calendar days. */
 export const STATUTORY_ANNUAL_DAYS = 12 * ANNUAL_DAYS_PER_MONTH;
 
-/** Extra working days after 20, 25 and 30 years with the same employer. */
+/** Extra working days after 20, 25 and 30 years with the same employer (art. 181). */
 const SENIORITY_STEPS: [years: number, days: number][] = [
   [30, 6],
   [25, 4],
   [20, 2],
 ];
 
-/** Absences for family events affecting the employee's household aren't deducted, up to this many working days a year. */
-export const FAMILY_EVENT_DAYS = 10;
+/** Absences for family events affecting the employee's household aren't deducted, up to this many working days a year (art. 183). */
+export const FAMILY_EVENT_DAYS = 15;
 
-/** Maternity leave: 14 weeks, starting 8 to 4 weeks before the expected due date. */
+/** Maternity leave: 14 weeks, starting 8 to 4 weeks before the expected due date (art. 169). */
 export const MATERNITY_WEEKS = 14;
-/** It can be extended by 3 weeks for a certified illness caused by the pregnancy or the birth. */
+/** It can be extended by up to 3 weeks for a certified illness caused by the pregnancy or the birth (art. 169). */
 export const MATERNITY_EXTENSION_WEEKS = 3;
 
-/** Women employees or apprentices under 22 get 2 extra days per dependent child. */
+/** Women employees or apprentices under 22 get 2 extra working days per dependent child (art. 182). Not applied yet. */
 export const YOUNG_MOTHER_DAYS_PER_CHILD = 2;
 
 /**

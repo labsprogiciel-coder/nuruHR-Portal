@@ -231,7 +231,7 @@ export function PayrollPage() {
           <InfoIcon className="mt-px size-3.5 shrink-0 text-[var(--status-warning)]" />
           <span>
             Base salary, allowances, overtime, bonuses, unpaid absence and advance repayments. CNSS rates are confirmed; the IUTS scale, the
-            allowance exemptions and the overtime premiums still need checking with your accountant.{" "}
+            allowance exemptions and the overtime premiums still need checking with your accountant (the Labour Code leaves overtime rates to a regulation, art. 155).{" "}
             <button type="button" className="text-brand underline" onClick={() => setRulesOpen(true)}>
               See the rules used
             </button>

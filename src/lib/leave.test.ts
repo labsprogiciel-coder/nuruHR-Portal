@@ -25,7 +25,7 @@ describe("leave rules", () => {
     expect(stats.pendingCount).toBe(2);
     expect(stats.pendingDays).toBe(1);
     expect(stats.upcoming).toBe(3.5);
-    expect(stats.familyLeft).toBe(8);
+    expect(stats.familyLeft).toBe(13); // 15 free days (art. 183) − 2 used
     expect(stats.holidays).toBe(16);
   });
 
@@ -41,10 +41,10 @@ describe("leave rules", () => {
     expect(countedDays("Family event", "2026-08-03", "2026-08-09", holidays)).toHaveLength(4);
   });
 
-  it("only deducts family events beyond 10 working days a year", () => {
+  it("only deducts family events beyond 15 working days a year (art. 183)", () => {
     const d = deductedDays([
-      req({ id: "a", type: "Family event", days: 6, from: "2026-02-01" }),
-      req({ id: "b", type: "Family event", days: 6, from: "2026-05-01" }),
+      req({ id: "a", type: "Family event", days: 9, from: "2026-02-01" }),
+      req({ id: "b", type: "Family event", days: 8, from: "2026-05-01" }),
       req({ id: "c", type: "Sick", days: 3, from: "2026-06-01" }),
       req({ id: "d", type: "Annual leave", days: 5, from: "2026-07-01" }),
     ]);
