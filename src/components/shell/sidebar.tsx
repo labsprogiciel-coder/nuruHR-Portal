@@ -129,8 +129,13 @@ export function SidebarBody({ className }: { className?: string }) {
   const pathname = usePathname();
   const activeHref = activePage(pathname)?.href;
   const isActive = (href: string) => href === activeHref;
-  // Leave requests waiting for a decision, shown on Approvals
-  const waiting = useAppStore((s) => s.requests.filter((r) => r.status === "pending").length + s.teamRequests.filter((r) => r.status === "pending").length);
+  // Leave requests and family declarations waiting for a decision, shown on Approvals
+  const waiting = useAppStore(
+    (s) =>
+      s.requests.filter((r) => r.status === "pending").length +
+      s.teamRequests.filter((r) => r.status === "pending").length +
+      s.dependents.filter((d) => d.status === "declared" && d.declaredBy === "employee").length,
+  );
 
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col justify-between gap-6 overflow-y-auto p-3 [scrollbar-width:none]", className)}>

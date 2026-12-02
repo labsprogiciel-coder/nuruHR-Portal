@@ -5,6 +5,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { formatShort, monthName, rangeKeys, toKey } from "@/lib/dates";
 import { countedDays, durationLabel, LEAVE_COLORS, overlappingRequest, WORKDAY_MINUTES } from "@/lib/leave";
+import { placeholderDependents, withDerivedCounts } from "@/lib/family";
 import { createSeed, STATE_VERSION, withSeedPayouts } from "@/lib/seed";
 import { advanceSchedule, canReopenMonth, canValidateMonth, lastRepaymentMonth, repaidBefore, type Payslip } from "@/lib/payroll";
 import { freezeRuns, initialsOf, ME } from "@/lib/team";
@@ -16,6 +17,7 @@ import type {
   Advance,
   CalEvent,
   Departure,
+  Dependent,
   DocumentFile,
   Employee,
   Invoice,
@@ -43,6 +45,9 @@ export type RequestInput = {
   end: number;
   notes: string;
 };
+
+/** A family register entry as entered: status, dates and who declared it are set by the store. */
+export type DependentInput = Pick<Dependent, "employeeId" | "fullName" | "relationship" | "birthDate" | "countsForIuts" | "healthCover" | "proof" | "note">;
 
 type Actions = {
   // workspace
@@ -81,12 +86,22 @@ type Actions = {
   reportAssetIssue: (id: string, note: string) => void;
   resolveAssetIssue: (id: string) => void;
   /** HR: hire someone; returns their id. */
-  addEmployee: (e: Omit<Employee, "id" | "initials" | "departure">) => string;
+  /** The dependent count starts at 0; it comes from the family register. */
+  addEmployee: (e: Omit<Employee, "id" | "initials" | "departure" | "dependents">) => string;
   /** HR: correct or update a file. The signed-in user's identity fields live in their profile. */
-  updateEmployee: (id: string, patch: Partial<Omit<Employee, "id" | "initials" | "departure">>) => void;
+  updateEmployee: (id: string, patch: Partial<Omit<Employee, "id" | "initials" | "departure" | "dependents">>) => void;
   /** HR: record that someone is leaving; `returnAssets` takes back what they hold. */
   recordDeparture: (id: string, departure: Omit<Departure, "recordedAt">, returnAssets: boolean) => void;
   cancelDeparture: (id: string) => void;
+
+  // Family register. Every change recomputes `Employee.dependents` (the IUTS count) from it.
+  /** HR adds someone directly: approved straight away */
+  addDependent: (input: DependentInput) => void;
+  /** The employee declares someone: waits for HR's approval */
+  declareDependent: (input: DependentInput) => void;
+  reviewDependent: (id: string, status: "approved" | "rejected", reason?: string) => void;
+  updateDependent: (id: string, patch: Partial<Omit<DependentInput, "employeeId">>) => void;
+  removeDependent: (id: string) => void;
   /** Admin: approve or decline anyone's request (the user's own go through setRequestStatus). */
   reviewRequest: (id: string, status: "approved" | "declined", reason?: string) => void;
   /**
@@ -165,6 +180,22 @@ function eventsForRequest(req: LeaveRequest): CalEvent[] {
   }));
 }
 
+/** Fills in what v8 and later added to saved data (see `migrate` below). Exported for tests. */
+export function migrateSaved(next: Partial<AppState>, version: number): AppState {
+  const saved = version < 10 ? withSeedPayouts(next.team ?? []) : (next.team ?? []);
+  const dependents = next.dependents ?? placeholderDependents(saved, new Date().toISOString());
+  const team = withDerivedCounts(saved, dependents);
+  return {
+    ...next,
+    team,
+    dependents,
+    payrollInputs: next.payrollInputs ?? {},
+    advances: next.advances ?? [],
+    // Months already closed keep their frozen payslips; only months saved without any get them
+    payrollRuns: freezeRuns(next.payrollRuns ?? {}, team),
+  } as AppState;
+}
+
 // localStorage throws when the ~5MB quota is full (e.g. large uploaded
 // documents). Keep the app working in memory and say so once.
 let warnedQuota = false;
@@ -176,7 +207,8 @@ function migrateBefore8(s: AppState, version: number): AppState {
   // v5: the admin view's team and their requests; keep everything else.
   if (version < 5) {
     const seed = createSeed();
-    return { ...s, team: seed.team, teamRequests: seed.teamRequests, assets: seed.assets, version: STATE_VERSION };
+    // The seed team comes with its family register, so it isn't replaced by placeholders later.
+    return { ...s, team: seed.team, teamRequests: seed.teamRequests, assets: seed.assets, dependents: seed.dependents, version: STATE_VERSION };
   }
   // v6: company equipment; keep everything else.
   // v6 and v7 also bring the executive flag (it changes the IUTS deduction) onto saved teams.
@@ -190,6 +222,23 @@ function migrateBefore8(s: AppState, version: number): AppState {
     return { ...s, team: withExecutive(s.team, seed.team), payrollRuns: seed.payrollRuns, version: STATE_VERSION };
   }
   return { ...s, version: STATE_VERSION };
+}
+
+/** The register and the team with each employee's dependent count recomputed from it. */
+const withRegister = (s: Pick<AppState, "team">, dependents: Dependent[]) => ({ dependents, team: withDerivedCounts(s.team, dependents) });
+
+/** Trims the text fields and drops empty ones. */
+function cleanDependent(input: DependentInput): DependentInput {
+  return {
+    employeeId: input.employeeId,
+    fullName: input.fullName.trim().replace(/\s+/g, " "),
+    relationship: input.relationship,
+    birthDate: input.birthDate || undefined,
+    countsForIuts: input.countsForIuts,
+    healthCover: input.healthCover,
+    proof: input.proof?.fileName.trim() ? input.proof : undefined,
+    note: input.note?.trim() || undefined,
+  };
 }
 
 /** Copies the seed's executive flag onto saved employees that predate it. */
@@ -241,6 +290,7 @@ const TRACKED = [
   "payrollRuns",
   "payrollInputs",
   "advances",
+  "dependents",
 ] as const satisfies readonly (keyof AppState)[];
 type TrackedKey = (typeof TRACKED)[number];
 type Snapshot = Pick<AppState, TrackedKey>;
@@ -269,6 +319,7 @@ const KEY_LABELS: Record<TrackedKey, string> = {
   payrollRuns: "Payroll",
   payrollInputs: "Payroll",
   advances: "Salary advances",
+  dependents: "Family",
 };
 
 function snapshotOf(state: AppState): Snapshot {
@@ -280,6 +331,8 @@ function snapshotOf(state: AppState): Snapshot {
 function labelFor(keys: TrackedKey[]): string {
   // Leave requests also touch events; name the more specific thing.
   if (keys.includes("requests") || keys.includes("teamRequests")) return KEY_LABELS.requests;
+  // The register also updates each employee's dependent count
+  if (keys.includes("dependents")) return KEY_LABELS.dependents;
   return [...new Set(keys.map((k) => KEY_LABELS[k]))].join(" & ");
 }
 
@@ -598,14 +651,15 @@ export const useAppStore = create<AppStore>()(
         })),
       addEmployee: (e) => {
         const id = uid("emp");
-        set((s) => ({ team: [...s.team, { ...e, id, initials: initialsOf(e.name) }] }));
+        set((s) => ({ team: [...s.team, { ...e, id, initials: initialsOf(e.name), dependents: 0 }] }));
         toast.success(`${e.name} added`, { description: `${e.jobTitle} · starts ${formatShort(e.startDate)}` });
         return id;
       },
       updateEmployee: (id, patch) => {
         const e = get().team.find((x) => x.id === id);
         if (!e) return;
-        const next = { ...e, ...patch, initials: patch.name ? initialsOf(patch.name) : e.initials };
+        // The dependent count is derived from the family register, never edited here
+        const next = { ...e, ...patch, initials: patch.name ? initialsOf(patch.name) : e.initials, dependents: e.dependents };
         set((s) => {
           const team = s.team.map((x) => (x.id === id ? next : x));
           if (id !== ME) return { team };
@@ -636,6 +690,65 @@ export const useAppStore = create<AppStore>()(
         if (!e?.departure) return;
         set((s) => ({ team: s.team.map((x) => (x.id === id ? { ...x, departure: undefined } : x)) }));
         toast("Departure cancelled", { description: `${e.name} is back on the team` });
+      },
+      addDependent: (input) => {
+        if (!get().team.some((e) => e.id === input.employeeId)) return;
+        const now = new Date().toISOString();
+        const d: Dependent = { ...cleanDependent(input), id: uid("dep"), status: "approved", declaredBy: "hr", declaredAt: now, decidedAt: now };
+        set((s) => withRegister(s, [...s.dependents, d]));
+        toast.success("Added to the family", { description: d.fullName });
+      },
+      declareDependent: (input) => {
+        if (!get().team.some((e) => e.id === input.employeeId)) return;
+        const d: Dependent = { ...cleanDependent(input), id: uid("dep"), status: "declared", declaredBy: "employee", declaredAt: new Date().toISOString() };
+        set((s) => withRegister(s, [...s.dependents, d]));
+        toast.success("Family member declared", { description: `${d.fullName} · waiting for HR's approval` });
+      },
+      reviewDependent: (id, status, reason) => {
+        const d = get().dependents.find((x) => x.id === id);
+        if (!d) return;
+        const rejectReason = status === "rejected" ? reason?.trim() || undefined : undefined;
+        const decided: Dependent = { ...d, status, rejectReason, decidedAt: new Date().toISOString() };
+        set((s) => withRegister(s, s.dependents.map((x) => (x.id === id ? decided : x))));
+        const name = get().team.find((e) => e.id === d.employeeId)?.name ?? "";
+        const description = `${name} · ${d.fullName}`;
+        if (status === "approved") toast.success("Family member approved", { description });
+        else toast.error("Family member rejected", { description });
+        if (d.employeeId === ME && d.declaredBy === "employee") {
+          get().notify({
+            title: `${d.fullName} ${status === "approved" ? "approved" : "not accepted"}`,
+            body: `HR ${status === "approved" ? "approved" : "rejected"} your family declaration.${rejectReason ? ` Reason: ${rejectReason}` : ""}`,
+            href: "/personal-details",
+          });
+        }
+      },
+      updateDependent: (id, patch) => {
+        const d = get().dependents.find((x) => x.id === id);
+        if (!d) return;
+        const next: Dependent = { ...d, ...cleanDependent({ ...d, ...patch }) };
+        set((s) => withRegister(s, s.dependents.map((x) => (x.id === id ? next : x))));
+        toast.success("Family member updated", { description: next.fullName });
+      },
+      removeDependent: (id) => {
+        const d = get().dependents.find((x) => x.id === id);
+        if (!d) return;
+        set((s) => withRegister(s, s.dependents.filter((x) => x.id !== id)));
+        // Undo only while the register is exactly as this removal left it: after Ctrl+Z or any
+        // later change, putting back this copy could duplicate it or undo newer edits.
+        const after = get().dependents;
+        toast("Removed from the family", {
+          description: d.fullName,
+          action: {
+            label: "Undo",
+            onClick: () => {
+              if (get().dependents !== after) {
+                toast("Can't undo this removal", { description: "The family register has changed since." });
+                return;
+              }
+              set((s) => withRegister(s, [...s.dependents, d]));
+            },
+          },
+        });
       },
       addHoliday: (date, name) => {
         set((s) => ({
@@ -772,16 +885,11 @@ export const useAppStore = create<AppStore>()(
       skipHydration: true,
       // Every older version gets the v8 payroll additions (no monthly inputs, no advances),
       // v9's frozen payslips for closed months that were saved without any, and v10's payout
-      // details for the demo team.
+      // details for the demo team. v11 brings the family register: a saved bare dependent
+      // count becomes that many approved placeholder entries, so nobody's payroll changes.
       migrate: (persisted, version) => {
         const next: Partial<AppState> = migrateBefore8(persisted as AppState, version);
-        return {
-          ...next,
-          team: version < 10 ? withSeedPayouts(next.team ?? []) : next.team,
-          payrollInputs: next.payrollInputs ?? {},
-          advances: next.advances ?? [],
-          payrollRuns: freezeRuns(next.payrollRuns ?? {}, next.team ?? []),
-        } as AppState;
+        return migrateSaved(next, version);
       },
       partialize: (s) => {
         const data: Partial<AppStore> = {};

@@ -46,7 +46,7 @@ export function printPayslip(e: Employee, s: Payslip, month: string, company: st
   <table class="who">
     <tr><td>Salarié(e)</td><td><strong>${escapeHtml(e.name)}</strong></td><td>N° CNSS</td><td>${escapeHtml(e.cnssNumber || "—")}</td></tr>
     <tr><td>Emploi</td><td>${escapeHtml(e.jobTitle)} (${escapeHtml(e.department)})</td><td>Catégorie</td><td>${e.executive ? "Cadre" : "Non-cadre"}</td></tr>
-    <tr><td>Contrat</td><td>${escapeHtml(e.contract)}</td><td>Personnes à charge</td><td>${e.dependents}</td></tr>
+    <tr><td>Contrat</td><td>${escapeHtml(e.contract)}</td><td>Personnes à charge</td><td>${s.dependents ?? e.dependents}</td></tr>
   </table>
   <table>
     <thead><tr><th>Éléments de rémunération</th><th class="n">Montant (FCFA)</th></tr></thead>
@@ -121,7 +121,7 @@ export function iutsDeclarationRows(staff: Employee[], lines: Record<string, Pay
   for (const e of staff) {
     const s = lines[e.id];
     total += s.iuts;
-    rows.push([e.name, e.executive ? "Cadre" : "Non-cadre", e.dependents, s.gross, s.exempt, s.cnssEmployee, s.abatement, s.taxable, s.iutsBeforeReduction, s.familyReduction, s.iuts]);
+    rows.push([e.name, e.executive ? "Cadre" : "Non-cadre", s.dependents ?? e.dependents, s.gross, s.exempt, s.cnssEmployee, s.abatement, s.taxable, s.iutsBeforeReduction, s.familyReduction, s.iuts]);
   }
   rows.push(["Total", "", "", "", "", "", "", "", "", "", total]);
   return rows;

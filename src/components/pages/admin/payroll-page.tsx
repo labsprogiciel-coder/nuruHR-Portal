@@ -61,6 +61,7 @@ import type { Employee, PayoutMethod, PayrollInput, PayrollRun } from "@/lib/typ
 import { cn } from "@/lib/utils";
 import { selectWorkspaceName, useAppStore } from "@/stores/app-store";
 import { Card, PageHeader, PageRoot, StatGrid, StatTile } from "@/components/pages/shared/page-chrome";
+import { familyHref } from "./family";
 import { PayoutLogo } from "./payout-logo";
 import { EmployeeAvatar, useTeam } from "./shared";
 
@@ -576,7 +577,17 @@ function PayslipDialog({
                 {e.name} · {monthLabel(month)}
               </DialogTitle>
               <DialogDescription className="t-14">
-                {e.jobTitle} · {e.executive ? "executive" : "staff"} · {plural(e.dependents, "dependent", "dependents")} · CNSS {e.cnssNumber || "—"}
+                {e.jobTitle} · {e.executive ? "executive" : "staff"} ·{" "}
+                <Link
+                  href={familyHref(e.id)}
+                  target="_blank"
+                  rel="noopener"
+                  className="text-brand hover-fine:underline"
+                  title="Dependents counted for IUTS, from the family register (opens in a new tab, so this payslip keeps your changes)"
+                >
+                  {plural(s.dependents ?? e.dependents, "dependent", "dependents")}
+                </Link>{" "}
+                · CNSS {e.cnssNumber || "—"}
               </DialogDescription>
             </DialogHeader>
 
@@ -731,7 +742,8 @@ function RulesDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
           <p className="t-14 leading-[1.45] text-fg-2">
             Taxable income = gross − the exempt part of allowances − employee CNSS − a flat deduction of {pct(iuts.abatement.staff)} of base salary (
             {pct(iuts.abatement.executive)} for executives), rounded down to the hundred. Family reduction: {iuts.familyReduction.slice(1).map(pct).join(" / ")} of the
-            tax for 1 / 2 / 3 / 4+ dependents.
+            tax for 1 / 2 / 3 / 4+ dependents. Dependents are counted from each employee&rsquo;s family register: those HR approved and
+            marked &ldquo;counts for IUTS&rdquo;.
           </p>
           <ul className="t-14 grid gap-0.5 text-fg-2 tabular-nums">
             {iuts.brackets.map(([upper, rate], i) => {

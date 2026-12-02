@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   ArrowLeftIcon,
   CalendarX2Icon,
@@ -54,12 +54,14 @@ import { AdvancesCard } from "./advances-card";
 import { AssetActions } from "./assets-page";
 import { DepartureDialog, printWorkCertificate } from "./departure-dialog";
 import { EmployeeDialog } from "./employee-dialog";
+import { FamilyCard, iutsSummary } from "./family";
 import { PayoutName } from "./payout-logo";
 import { ApprovalRow, ContractBadge, EmployeeAvatar, FieldList, useTeam } from "./shared";
 
 const TABS = [
   { value: "info", label: "Info" },
   { value: "contact", label: "Contact" },
+  { value: "family", label: "Family" },
   { value: "pay", label: "Pay" },
   { value: "equipment", label: "Equipment" },
   { value: "benefits", label: "Benefits" },
@@ -67,6 +69,16 @@ const TABS = [
   { value: "leave", label: "Leave" },
 ] as const;
 type Tab = (typeof TABS)[number]["value"];
+
+// A link can open a section directly, e.g. /admin/employees/emp-me#family
+const subscribeHash = (onChange: () => void) => {
+  window.addEventListener("hashchange", onChange);
+  return () => window.removeEventListener("hashchange", onChange);
+};
+const hashTab = (): Tab | null => {
+  const hash = window.location.hash.slice(1);
+  return TABS.some((t) => t.value === hash) ? (hash as Tab) : null;
+};
 
 export function EmployeePage({ id }: { id: string }) {
   const { today, employees, everyone, byId, stats, requests } = useTeam();
@@ -79,7 +91,13 @@ export function EmployeePage({ id }: { id: string }) {
   const [addingLeave, setAddingLeave] = useState(false);
   const assets = useMemo(() => allAssets.filter((a) => a.employeeId === id), [allAssets, id]);
   const [assigning, setAssigning] = useState<Asset | null>(null);
-  const [tab, setTab] = useState<Tab>("info");
+  const [picked, setPicked] = useState<Tab | null>(null);
+  const linked = useSyncExternalStore(subscribeHash, hashTab, () => null);
+  // A section picked here holds until the next link (hash change), which then decides
+  useEffect(() => subscribeHash(() => setPicked(null)), []);
+  const tab: Tab = picked ?? linked ?? "info";
+  const setTab = (t: Tab) => setPicked(t);
+  const family = useAppStore((s) => s.dependents);
   const benefits = useAppStore((s) => s.benefits);
   const myDocuments = useAppStore((s) => s.documents);
   const runs = useAppStore((s) => s.payrollRuns);
@@ -140,7 +158,8 @@ export function EmployeePage({ id }: { id: string }) {
   if (e.id === ME) {
     for (const d of myDocuments) docs.push({ id: d.id, name: d.name, meta: `${d.category} · added ${formatLong(d.uploadedAt.slice(0, 10))}` });
   }
-  const counts: Partial<Record<Tab, number>> = { equipment: assets.length, documents: docs.length, leave: pending };
+  const familyWaiting = family.filter((d) => d.employeeId === e.id && d.status === "declared").length;
+  const counts: Partial<Record<Tab, number>> = { equipment: assets.length, documents: docs.length, leave: pending, family: familyWaiting };
 
   return (
     <PageRoot>
@@ -247,7 +266,12 @@ export function EmployeePage({ id }: { id: string }) {
                   ["Start date", `${formatLong(e.startDate)} · ${years ? plural(years, "year", "years") : "less than a year"}`],
                   ...(e.trialEnd && e.trialEnd >= today ? ([["Trial period", `Ends ${formatLong(e.trialEnd)}`]] as [string, string][]) : []),
                   ["CNSS number", <span key="cnss" className="font-mono text-[13px]">{e.cnssNumber || "Not issued yet"}</span>],
-                  ["Dependents", e.dependents ? plural(e.dependents, "person", "people") : "None"],
+                  [
+                    "Dependents",
+                    <button key="dependents" type="button" onClick={() => setTab("family")} className="text-left text-brand outline-none hover-fine:underline focus-visible:underline">
+                      {iutsSummary(e.dependents)}
+                    </button>,
+                  ],
                 ]}
               />
             </Card>
@@ -265,6 +289,10 @@ export function EmployeePage({ id }: { id: string }) {
                 ]}
               />
             </Card>
+          </TabsContent>
+
+          <TabsContent value="family">
+            <FamilyCard employee={e} canEdit={!left} />
           </TabsContent>
 
           <TabsContent value="pay" className="grid items-start gap-4 md:gap-5 xl:grid-cols-2">
@@ -433,7 +461,16 @@ export function EmployeePage({ id }: { id: string }) {
       </div>
       <AddLeaveDialog open={addingLeave} employee={e} employees={employees} requests={requests} stats={stats} today={today} onClose={() => setAddingLeave(false)} />
       <AssignAssetDialog asset={assigning} employees={employees} onClose={() => setAssigning(null)} />
-      <EmployeeDialog open={editing} employee={e} team={everyone} onClose={() => setEditing(false)} />
+      <EmployeeDialog
+        open={editing}
+        employee={e}
+        team={everyone}
+        onClose={() => setEditing(false)}
+        onOpenFamily={() => {
+          setEditing(false);
+          setTab("family");
+        }}
+      />
       <AlertDialog open={cancelling && !!e.departure} onOpenChange={(v) => !v && setCancelling(false)}>
         <AlertDialogContent>
           <AlertDialogHeader>

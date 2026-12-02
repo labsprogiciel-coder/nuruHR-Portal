@@ -260,17 +260,26 @@ export function TeamRequestDialog({
   );
 }
 
-/** Declining asks for a reason, so the employee is told why and not only that it was refused. */
+/**
+ * Declining asks for a reason, so the employee is told why and not only that it was refused.
+ * The wording defaults to a leave request; `title`, `confirm` and `placeholder` adapt it.
+ */
 export function DeclineDialog({
   open,
   who,
   what,
+  title,
+  confirm = "Decline request",
+  placeholder = "e.g. Two people from the team are already away that week",
   onClose,
   onDecline,
 }: {
   open: boolean;
   who: string | undefined;
   what: string;
+  title?: string;
+  confirm?: string;
+  placeholder?: string;
   onClose: () => void;
   onDecline: (reason: string) => void;
 }) {
@@ -292,7 +301,7 @@ export function DeclineDialog({
           }}
         >
           <DialogHeader className="gap-1.5">
-            <DialogTitle className="t-16">Decline {who ? `${who}’s` : "this"} request?</DialogTitle>
+            <DialogTitle className="t-16">{title ?? `Decline ${who ? `${who}’s` : "this"} request?`}</DialogTitle>
             <DialogDescription className="t-14">{what}</DialogDescription>
           </DialogHeader>
           <Field label="Reason" htmlFor="decline-reason" hint="Optional · the employee sees it with the decision">
@@ -300,7 +309,7 @@ export function DeclineDialog({
               id="decline-reason"
               rows={3}
               autoFocus
-              placeholder="e.g. Two people from the team are already away that week"
+              placeholder={placeholder}
               value={reason}
               onChange={(ev) => setReason(ev.target.value)}
             />
@@ -310,7 +319,7 @@ export function DeclineDialog({
               Keep pending
             </Button>
             <Button type="submit" variant="destructive">
-              Decline request
+              {confirm}
             </Button>
           </DialogFooter>
         </form>

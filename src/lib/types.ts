@@ -179,6 +179,10 @@ export type Employee = {
   /** Gross monthly salary in FCFA */
   monthlySalary: number;
   cnssNumber: string;
+  /**
+   * How many dependents count for IUTS. Derived from the family register (`AppState.dependents`:
+   * approved and marked "counts for IUTS"); the store recomputes it, so don't set it by hand.
+   */
   dependents: number;
   carryoverDays: number;
   /** Executive staff (cadre): a smaller flat deduction for professional expenses in IUTS */
@@ -265,6 +269,34 @@ export type Asset = {
   issue?: { note: string; reportedAt: string };
 };
 
+export type DependentRelationship = "spouse" | "child" | "other";
+
+/**
+ * Someone in an employee's family register. HR adds them directly (approved), or the employee
+ * declares them and HR approves or rejects. Whether they lower IUTS is HR's call per person.
+ */
+export type Dependent = {
+  id: string;
+  employeeId: string;
+  fullName: string;
+  relationship: DependentRelationship;
+  /** YYYY-MM-DD; required for a child, optional otherwise */
+  birthDate?: string;
+  status: "declared" | "approved" | "rejected";
+  /** HR's decision: counts toward the IUTS family reduction once approved */
+  countsForIuts: boolean;
+  /** Included in the company health cover */
+  healthCover: boolean;
+  /** Supporting document on file (birth or marriage certificate…), by name only */
+  proof?: { fileName: string; addedAt: string };
+  note?: string;
+  declaredBy: "employee" | "hr";
+  declaredAt: string;
+  /** When HR approved or rejected it */
+  decidedAt?: string;
+  rejectReason?: string;
+};
+
 /** A colleague's leave request. The signed-in user's own requests live in `requests`. */
 export type TeamRequest = LeaveRequest & { employeeId: string };
 
@@ -292,4 +324,6 @@ export type AppState = {
   /** Bonus, overtime and absence by month ("YYYY-MM"), then employee id */
   payrollInputs: Record<string, Record<string, PayrollInput>>;
   advances: Advance[];
+  /** The family register: every employee's dependents */
+  dependents: Dependent[];
 };

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { redo, undo, useAppStore } from "./app-store";
+import { computePayslip } from "@/lib/payroll";
+import { createSeed } from "@/lib/seed";
+import { migrateSaved, redo, undo, useAppStore } from "./app-store";
 
 const ev = () => useAppStore.getState().events.find((e) => e.id === "ev-2")!;
 
@@ -130,5 +132,74 @@ describe("guards", () => {
     expect(state().recordLeave("emp-me", { type: "Sick", from: "2027-06-01", to: "2027-06-02", notes: "Flu" })).toBe(true);
     expect(state().requests[0]).toMatchObject({ status: "approved", notes: "Flu" });
     expect(state().events.length).toBe(events + 2);
+  });
+});
+
+describe("family register", () => {
+  const state = () => useAppStore.getState();
+  const boukary = () => state().team.find((e) => e.id === "emp-boukary")!;
+  const rate = () => {
+    const slip = computePayslip(boukary());
+    return Math.round((slip.familyReduction / slip.iutsBeforeReduction) * 100);
+  };
+
+  it("brings a saved bare count in as placeholders without changing payroll", () => {
+    const seed = createSeed();
+    // A v10 save: numeric counts, no register
+    const saved = { ...seed, dependents: undefined, team: seed.team.map((e) => (e.id === "emp-boukary" ? { ...e, dependents: 3 } : e)) };
+    const migrated = migrateSaved(saved, 10);
+    expect(migrated.team.map((e) => e.dependents)).toEqual(saved.team.map((e) => e.dependents));
+    expect(migrated.dependents.filter((d) => d.employeeId === "emp-boukary")).toHaveLength(3);
+    expect(migrated.dependents.every((d) => d.status === "approved" && d.countsForIuts && d.fullName.startsWith("Dependant "))).toBe(true);
+    // Same payslips, and the closed months keep theirs
+    for (const e of migrated.team) expect(computePayslip(e)).toEqual(computePayslip(saved.team.find((x) => x.id === e.id)!));
+    expect(migrated.payrollRuns).toEqual(seed.payrollRuns);
+    // A save that already has a register keeps it
+    expect(migrateSaved(seed, 11).dependents).toBe(seed.dependents);
+  });
+
+  it("updates the count and the payslip's family reduction on approve, reject and remove", () => {
+    const closed = state().payrollRuns["2026-10"];
+    expect(boukary().dependents).toBe(2);
+    expect(rate()).toBe(10);
+
+    // The newborn Boukary declared
+    const newborn = state().dependents.find((d) => d.employeeId === "emp-boukary" && d.status === "declared")!;
+    state().reviewDependent(newborn.id, "approved");
+    expect(boukary().dependents).toBe(3);
+    expect(rate()).toBe(12);
+    expect(undo()).toBe("Family");
+    expect(boukary().dependents).toBe(2);
+
+    state().reviewDependent(newborn.id, "rejected", "  Birth certificate missing ");
+    expect(state().dependents.find((d) => d.id === newborn.id)).toMatchObject({ status: "rejected", rejectReason: "Birth certificate missing" });
+    expect(boukary().dependents).toBe(2);
+
+    // HR decides the spouse no longer counts, then removes the child
+    const spouse = state().dependents.find((d) => d.employeeId === "emp-boukary" && d.relationship === "spouse")!;
+    state().updateDependent(spouse.id, { countsForIuts: false });
+    expect(boukary().dependents).toBe(1);
+    expect(rate()).toBe(8);
+    const child = state().dependents.find((d) => d.employeeId === "emp-boukary" && d.status === "approved" && d.relationship === "child")!;
+    state().removeDependent(child.id);
+    expect(boukary().dependents).toBe(0);
+    expect(rate()).toBe(0);
+
+    // Validated months keep their frozen payslips
+    expect(state().payrollRuns["2026-10"]).toBe(closed);
+  });
+
+  it("adds as approved for HR and as declared for the employee", () => {
+    const before = state().team.find((e) => e.id === "emp-ousmane")!.dependents;
+    const input = { employeeId: "emp-ousmane", fullName: "Awa Kaboré", relationship: "child" as const, birthDate: "2020-05-01", countsForIuts: true, healthCover: true };
+    state().declareDependent(input);
+    expect(state().dependents.at(-1)).toMatchObject({ status: "declared", declaredBy: "employee" });
+    expect(state().team.find((e) => e.id === "emp-ousmane")!.dependents).toBe(before);
+    state().addDependent({ ...input, fullName: "Issa Kaboré" });
+    expect(state().dependents.at(-1)).toMatchObject({ status: "approved", declaredBy: "hr" });
+    expect(state().team.find((e) => e.id === "emp-ousmane")!.dependents).toBe(before + 1);
+    // Editing the employee file never changes the derived count
+    state().updateEmployee("emp-ousmane", { jobTitle: "Senior Sales Representative" });
+    expect(state().team.find((e) => e.id === "emp-ousmane")!.dependents).toBe(before + 1);
   });
 });

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { Field } from "@/components/dialogs/field";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import { ME } from "@/lib/team";
 import type { AllowanceKind, ContractType, Employee, PayoutMethod } from "@/lib/types";
 import { useToday } from "@/hooks/use-today";
 import { useAppStore } from "@/stores/app-store";
+import { familyHref } from "./family";
 import { PayoutLogo } from "./payout-logo";
 
 export const CONTRACTS: { value: ContractType; label: string }[] = [
@@ -38,7 +40,6 @@ type Draft = {
   trialEnd: string;
   monthlySalary: string;
   executive: boolean;
-  dependents: string;
   cnssNumber: string;
   carryoverDays: string;
   allowances: Record<AllowanceKind, string>;
@@ -61,7 +62,6 @@ function toDraft(e: Employee | undefined, today: string): Draft {
     trialEnd: e?.trialEnd ?? "",
     monthlySalary: e ? String(e.monthlySalary) : "",
     executive: !!e?.executive,
-    dependents: String(e?.dependents ?? 0),
     cnssNumber: e?.cnssNumber ?? "",
     carryoverDays: String(e?.carryoverDays ?? 0),
     allowances: Object.fromEntries(ALLOWANCES.map((a) => [a.kind, e?.allowances?.[a.kind] ? String(e.allowances[a.kind]) : ""])) as Record<AllowanceKind, string>,
@@ -83,7 +83,6 @@ function parseAllowances(a: Record<AllowanceKind, string>): Employee["allowances
 /** What's wrong with each field, if anything. Dates are YYYY-MM-DD, so they compare as strings. */
 function problems(d: Draft) {
   const salary = Number(d.monthlySalary);
-  const dependents = Number(d.dependents);
   const carryover = Number(d.carryoverDays);
   const fixedTerm = d.contract !== "CDI";
   return {
@@ -107,7 +106,6 @@ function problems(d: Draft) {
           ? "The trial can't end after the contract."
           : null,
     monthlySalary: Number.isInteger(salary) && salary > 0 ? null : "Enter the gross monthly salary in FCFA.",
-    dependents: Number.isInteger(dependents) && dependents >= 0 && dependents <= 20 ? null : "Between 0 and 20.",
     carryoverDays: Number.isFinite(carryover) && carryover >= 0 && carryover <= 60 ? null : "Between 0 and 60 days.",
     allowances: Object.values(d.allowances).every((v) => !v || (Number.isInteger(Number(v)) && Number(v) >= 0))
       ? null
@@ -126,6 +124,7 @@ export function EmployeeDialog({
   team,
   onClose,
   onAdded,
+  onOpenFamily,
 }: {
   open: boolean;
   /** Edit this employee; add a new one when undefined */
@@ -134,6 +133,8 @@ export function EmployeeDialog({
   team: Employee[];
   onClose: () => void;
   onAdded?: (id: string) => void;
+  /** Shows the employee's family register, where dependents are managed */
+  onOpenFamily?: () => void;
 }) {
   const today = useToday();
   const add = useAppStore((s) => s.addEmployee);
@@ -156,6 +157,8 @@ export function EmployeeDialog({
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
   const errors = problems(draft);
   const err = (k: keyof typeof errors) => (showErrors ? errors[k] : null);
+  // Going to Family closes the dialog, so don't offer it while there are unsaved edits.
+  const edited = !!employee && JSON.stringify(draft) !== JSON.stringify(toDraft(employee, today));
   const valid = Object.values(errors).every((e) => !e);
   const fixedTerm = draft.contract !== "CDI";
 
@@ -164,7 +167,8 @@ export function EmployeeDialog({
     Number.isInteger(salary) && salary > 0
       ? computePayslip({
           monthlySalary: salary,
-          dependents: Math.min(20, Math.max(0, Number(draft.dependents) || 0)),
+          // From the family register; a new employee has none yet
+          dependents: employee?.dependents ?? 0,
           executive: draft.executive,
           allowances: parseAllowances(draft.allowances),
         }).net
@@ -194,7 +198,6 @@ export function EmployeeDialog({
       trialEnd: draft.trialEnd || undefined,
       monthlySalary: salary,
       executive: draft.executive,
-      dependents: Number(draft.dependents),
       cnssNumber: draft.cnssNumber.trim(),
       carryoverDays: Number(draft.carryoverDays),
       allowances: parseAllowances(draft.allowances),
@@ -312,19 +315,27 @@ export function EmployeeDialog({
                   aria-invalid={!!err("monthlySalary")}
                 />
               </Field>
-              <Field label="Dependents" htmlFor="emp-dependents" error={err("dependents")} hint="Lowers IUTS (up to 4 count)">
-                <Input
-                  id="emp-dependents"
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={20}
-                  step={1}
-                  className="tabular-nums"
-                  value={draft.dependents}
-                  onChange={(e) => set("dependents", e.target.value)}
-                  aria-invalid={!!err("dependents")}
-                />
+              <Field label="Dependents" hint="Lowers IUTS (up to 4 count)">
+                <p className="t-14 flex min-h-9 flex-wrap items-center gap-x-1 text-fg">
+                  {employee ? (
+                    <>
+                      {employee.dependents} count{employee.dependents === 1 ? "s" : ""} for IUTS —{" "}
+                      {edited ? (
+                        <span className="text-fg-2">managed in Family (save your changes first to go there)</span>
+                      ) : onOpenFamily ? (
+                        <button type="button" onClick={onOpenFamily} className="text-brand outline-none hover-fine:underline focus-visible:underline">
+                          managed in Family
+                        </button>
+                      ) : (
+                        <Link href={familyHref(employee.id)} className="text-brand hover-fine:underline">
+                          managed in Family
+                        </Link>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-fg-2">Add family members from their file once they’re saved.</span>
+                  )}
+                </p>
               </Field>
               <Field label="CNSS number" htmlFor="emp-cnss" hint="Leave empty until it's issued">
                 <Input id="emp-cnss" className="font-mono" value={draft.cnssNumber} onChange={(e) => set("cnssNumber", e.target.value)} />
