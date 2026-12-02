@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { dependentChildCount } from "@/lib/labour-code";
 import { computePayslip } from "@/lib/payroll";
-import { createSeed } from "@/lib/seed";
+import { createSeed, STATE_VERSION } from "@/lib/seed";
+import { employeeLeaveStats, employees, ME } from "@/lib/team";
+import type { AppState } from "@/lib/types";
 import { migrateSaved, redo, undo, useAppStore } from "./app-store";
 
 const ev = () => useAppStore.getState().events.find((e) => e.id === "ev-2")!;
@@ -135,6 +138,27 @@ describe("guards", () => {
   });
 });
 
+describe("signed-in user's birth date", () => {
+  it("is one date shared by the HR file and Personal details, and drives the young-mother days", () => {
+    useAppStore.setState(createSeed());
+    const state = () => useAppStore.getState();
+    const me = () => employees(state()).find((e) => e.id === ME)!;
+    const today = "2026-06-15";
+    state().updateEmployee(ME, { sex: "female" });
+    state().addDependent({ employeeId: ME, fullName: "Awa Ouédraogo", relationship: "child", birthDate: "2024-02-01", countsForIuts: true, healthCover: false });
+    expect(employeeLeaveStats(me(), state(), today).youngMother).toBe(0);
+    // Personal details edits the profile birthday: the HR file and the balance follow
+    state().updateProfile({ birthday: "2005-06-01" });
+    expect(me().birthDate).toBe("2005-06-01");
+    expect(employeeLeaveStats(me(), state(), today).youngMother).toBe(2 * dependentChildCount(state().dependents, ME));
+    expect(employeeLeaveStats(me(), state(), today).youngMother).toBeGreaterThan(0);
+    // The admin edits the HR file: Personal details follows
+    state().updateEmployee(ME, { birthDate: "1994-03-12" });
+    expect(state().profile.birthday).toBe("1994-03-12");
+    expect(employeeLeaveStats(me(), state(), today).youngMother).toBe(0);
+  });
+});
+
 describe("family register", () => {
   const state = () => useAppStore.getState();
   const boukary = () => state().team.find((e) => e.id === "emp-boukary")!;
@@ -156,6 +180,34 @@ describe("family register", () => {
     expect(migrated.payrollRuns).toEqual(seed.payrollRuns);
     // A save that already has a register keeps it
     expect(migrateSaved(seed, 11).dependents).toBe(seed.dependents);
+  });
+
+  it("loads a v11 save without sex or birth dates and keeps every balance", () => {
+    const seed = createSeed();
+    // A v11 save: the same team with neither field, as saved before the young-mother rule
+    const saved = { ...seed, version: 11, team: seed.team.map((e) => {
+        const copy = { ...e };
+        delete copy.sex;
+        delete copy.birthDate;
+        return copy;
+      }) };
+    const migrate = useAppStore.persist.getOptions().migrate!;
+    const migrated = migrate(structuredClone(saved), 11) as AppState;
+    expect(migrated.version).toBe(STATE_VERSION);
+    expect(STATE_VERSION).toBe(12);
+    expect(migrated.team.every((e) => e.sex === undefined && e.birthDate === undefined)).toBe(true);
+    expect(migrated.team).toEqual(saved.team);
+    expect(migrated.dependents).toEqual(saved.dependents);
+    // Balances are what they were before the rule: Rasmata's 2 young-mother days don't apply
+    const today = "2026-10-31";
+    const savedById = new Map(employees(saved).map((e) => [e.id, e]));
+    for (const e of employees(migrated)) {
+      const stats = employeeLeaveStats(e, migrated, today);
+      expect(stats.youngMother).toBe(0);
+      expect(stats.available).toBe(employeeLeaveStats(savedById.get(e.id)!, saved, today).available);
+    }
+    expect(employeeLeaveStats(employees(migrated).find((e) => e.id === "emp-rasmata")!, migrated, today).contract).toBe(10);
+    for (const e of migrated.team) expect(computePayslip(e)).toEqual(computePayslip(saved.team.find((x) => x.id === e.id)!));
   });
 
   it("updates the count and the payslip's family reduction on approve, reject and remove", () => {

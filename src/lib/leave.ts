@@ -1,5 +1,5 @@
 import { isWeekend, rangeKeys } from "./dates";
-import { annualEntitlement, COUNTED_IN, DEDUCTED, FAMILY_EVENT_DAYS } from "./labour-code";
+import { annualEntitlement, COUNTED_IN, DEDUCTED, FAMILY_EVENT_DAYS, YOUNG_MOTHER_DAYS_PER_CHILD, type YoungMotherFacts } from "./labour-code";
 import type { AppState, EventColor, Holiday, LeaveRequest, LeaveType, Profile } from "./types";
 
 export const LEAVE_TYPES: LeaveType[] = ["Annual leave", "Sick", "Family event", "Maternity", "Half-day leave", "Personal"];
@@ -98,18 +98,25 @@ export type LeaveStats = {
   familyLeft: number;
   /** Seniority bonus included in `contract` */
   seniority: number;
+  /** Young-mother bonus (art. 182) included in `contract` */
+  youngMother: number;
+  /** How many dependent children the young-mother bonus is for */
+  youngMotherChildren: number;
   pendingCount: number;
   pendingDays: number;
   upcoming: number;
   taken: number;
-  /** This year's entitlement: yearly allowance (pro-rated in the hiring year) + seniority bonus */
+  /** This year's entitlement: yearly allowance (pro-rated in the hiring year) + seniority and young-mother bonuses */
   contract: number;
   carryover: number;
   holidays: number;
 };
 
+/** Who the balance is for: their start date and, for the young-mother bonus, sex, birth date and dependent children. */
+export type LeaveProfile = Partial<Pick<Profile, "startDate">> & YoungMotherFacts;
+
 export function computeLeaveStats(
-  s: Pick<AppState, "requests" | "settings" | "holidays"> & { profile?: Pick<Profile, "startDate"> },
+  s: Pick<AppState, "requests" | "settings" | "holidays"> & { profile?: LeaveProfile },
   today: string,
 ): LeaveStats {
   const year = today.slice(0, 4);
@@ -125,12 +132,14 @@ export function computeLeaveStats(
   const pendingDays = sum(pending);
   const upcoming = sum(approved.filter((r) => r.from >= today));
   const familyUsed = counted.filter((r) => r.type === "Family event").reduce((a, r) => a + r.days, 0);
-  const entitlement = annualEntitlement(s.settings.contractDays, s.profile?.startDate, today);
+  const entitlement = annualEntitlement(s.settings.contractDays, s.profile?.startDate, today, s.profile);
   const total = entitlement.total + s.settings.carryoverDays;
   return {
     available: Math.max(0, total - used - pendingDays),
     familyLeft: Math.max(0, FAMILY_EVENT_DAYS - familyUsed),
     seniority: entitlement.seniority,
+    youngMother: entitlement.youngMother,
+    youngMotherChildren: entitlement.youngMother / YOUNG_MOTHER_DAYS_PER_CHILD,
     pendingCount: pending.length,
     pendingDays,
     upcoming,
@@ -139,4 +148,12 @@ export function computeLeaveStats(
     carryover: s.settings.carryoverDays,
     holidays: s.holidays.filter((h) => h.date.slice(0, 4) === year).length,
   };
+}
+
+/** The bonuses inside this year's entitlement, e.g. ["2 for seniority", "4 for young mother (2 children)"]. */
+export function entitlementBonuses(s: Pick<LeaveStats, "seniority" | "youngMother" | "youngMotherChildren">): string[] {
+  const parts: string[] = [];
+  if (s.seniority) parts.push(`${formatDays(s.seniority)} for seniority`);
+  if (s.youngMother) parts.push(`${formatDays(s.youngMother)} for young mother (${plural(s.youngMotherChildren, "child", "children")})`);
+  return parts;
 }

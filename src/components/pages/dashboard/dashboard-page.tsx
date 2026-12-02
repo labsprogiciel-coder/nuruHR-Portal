@@ -36,6 +36,7 @@ import { computeLeaveStats, formatDays, plural } from "@/lib/leave";
 import type { CalEvent } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useNow, useToday } from "@/hooks/use-today";
+import { useLeaveProfile } from "@/hooks/use-leave-profile";
 import { useAppStore } from "@/stores/app-store";
 import { openOverlay } from "@/stores/overlay-store";
 import { Card, CardHeader, EmptyState, PageHeader, PageRoot, StatGrid, StatTile } from "@/components/pages/shared/page-chrome";
@@ -109,10 +110,10 @@ function StatRow() {
   const requests = useAppStore((s) => s.requests);
   const settings = useAppStore((s) => s.settings);
   const holidays = useAppStore((s) => s.holidays);
-  const startDate = useAppStore((s) => s.profile.startDate);
+  const leaveProfile = useLeaveProfile();
   const timeEntries = useAppStore((s) => s.timeEntries);
 
-  const stats = useMemo(() => computeLeaveStats({ requests, settings, holidays, profile: { startDate } }, today), [requests, settings, holidays, startDate, today]);
+  const stats = useMemo(() => computeLeaveStats({ requests, settings, holidays, profile: leaveProfile }, today), [requests, settings, holidays, leaveProfile, today]);
 
   const pending = useMemo(() => requests.filter((r) => r.status === "pending"), [requests]);
   const pendingDays = pending.reduce((a, r) => a + r.days, 0);
@@ -369,8 +370,8 @@ function BalanceCard() {
   const requests = useAppStore((s) => s.requests);
   const settings = useAppStore((s) => s.settings);
   const holidays = useAppStore((s) => s.holidays);
-  const startDate = useAppStore((s) => s.profile.startDate);
-  const stats = useMemo(() => computeLeaveStats({ requests, settings, holidays, profile: { startDate } }, today), [requests, settings, holidays, startDate, today]);
+  const leaveProfile = useLeaveProfile();
+  const stats = useMemo(() => computeLeaveStats({ requests, settings, holidays, profile: leaveProfile }, today), [requests, settings, holidays, leaveProfile, today]);
 
   const total = stats.contract + stats.carryover;
   const used = stats.taken + stats.upcoming;

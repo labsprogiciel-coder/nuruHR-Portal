@@ -13,7 +13,7 @@ import { formatMoney } from "@/lib/money";
 import { ALLOWANCES, computePayslip } from "@/lib/payroll";
 import { isBatch, PAYOUT_METHODS, PAYOUT_ORDER, payoutError } from "@/lib/payouts";
 import { ME } from "@/lib/team";
-import type { AllowanceKind, ContractType, Employee, PayoutMethod } from "@/lib/types";
+import type { AllowanceKind, ContractType, Employee, PayoutMethod, Sex } from "@/lib/types";
 import { useToday } from "@/hooks/use-today";
 import { useAppStore } from "@/stores/app-store";
 import { familyHref } from "./family";
@@ -26,10 +26,22 @@ export const CONTRACTS: { value: ContractType; label: string }[] = [
   { value: "Intern", label: "Intern" },
 ];
 
+export const SEXES: { value: Sex; label: string }[] = [
+  { value: "female", label: "Female" },
+  { value: "male", label: "Male" },
+];
+
+export const sexLabel = (v: Sex) => SEXES.find((x) => x.value === v)?.label ?? v;
+
+/** The select's value for "not given": Radix Select can't use an empty string. */
+const UNKNOWN = "unknown";
+
 type Draft = {
   name: string;
   email: string;
   phone: string;
+  sex: Sex | typeof UNKNOWN;
+  birthDate: string;
   jobTitle: string;
   department: string;
   location: string;
@@ -52,6 +64,8 @@ function toDraft(e: Employee | undefined, today: string): Draft {
     name: e?.name ?? "",
     email: e?.email ?? "",
     phone: e?.phone ?? "",
+    sex: e?.sex ?? UNKNOWN,
+    birthDate: e?.birthDate ?? "",
     jobTitle: e?.jobTitle ?? "",
     department: e?.department ?? "",
     location: e?.location ?? "",
@@ -81,13 +95,22 @@ function parseAllowances(a: Record<AllowanceKind, string>): Employee["allowances
 }
 
 /** What's wrong with each field, if anything. Dates are YYYY-MM-DD, so they compare as strings. */
-function problems(d: Draft) {
+function problems(d: Draft, today: string) {
   const salary = Number(d.monthlySalary);
   const carryover = Number(d.carryoverDays);
   const fixedTerm = d.contract !== "CDI";
   return {
     name: d.name.trim() ? null : "Enter their full name.",
     email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email.trim()) ? null : "Enter a valid email address.",
+    birthDate: !d.birthDate
+      ? null
+      : d.birthDate > today
+        ? "The date of birth can't be in the future."
+        : d.birthDate < "1900-01-01"
+          ? "Check the date of birth."
+          : d.startDate && d.birthDate >= d.startDate
+            ? "The date of birth must be before the start date."
+            : null,
     jobTitle: d.jobTitle.trim() ? null : "Enter their job title.",
     department: d.department.trim() ? null : "Enter a department.",
     location: d.location.trim() ? null : "Enter an office or site.",
@@ -155,7 +178,7 @@ export function EmployeeDialog({
   }
 
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
-  const errors = problems(draft);
+  const errors = problems(draft, today);
   const err = (k: keyof typeof errors) => (showErrors ? errors[k] : null);
   // Going to Family closes the dialog, so don't offer it while there are unsaved edits.
   const edited = !!employee && JSON.stringify(draft) !== JSON.stringify(toDraft(employee, today));
@@ -188,6 +211,8 @@ export function EmployeeDialog({
       name: draft.name.trim(),
       email: draft.email.trim(),
       phone: draft.phone.trim(),
+      sex: draft.sex === UNKNOWN ? undefined : draft.sex,
+      birthDate: draft.birthDate || undefined,
       jobTitle: draft.jobTitle.trim(),
       department: draft.department.trim(),
       location: draft.location.trim(),
@@ -228,7 +253,7 @@ export function EmployeeDialog({
             <DialogTitle className="t-16">{employee ? `Edit ${employee.name}` : "Add an employee"}</DialogTitle>
             <DialogDescription className="t-14">
               {employee?.id === ME
-                ? "This is your own file: name, contact and job details also update your profile."
+                ? "This is your own file: name, contact, job details and date of birth also update your profile."
                 : employee
                   ? "Changes apply from now on; months already validated in payroll keep their payslips."
                   : "They join the team list, leave balances and payroll from their start month."}
@@ -246,6 +271,24 @@ export function EmployeeDialog({
               </Field>
               <Field label="Phone" htmlFor="emp-phone">
                 <Input id="emp-phone" type="tel" autoComplete="off" placeholder="+226 70 00 00 00" value={draft.phone} onChange={(e) => set("phone", e.target.value)} />
+              </Field>
+              <Field label="Sex" htmlFor="emp-sex" hint="Optional · for the young-mother leave bonus">
+                <Select value={draft.sex} onValueChange={(v) => set("sex", v as Draft["sex"])}>
+                  <SelectTrigger id="emp-sex" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={UNKNOWN}>Not given</SelectItem>
+                    {SEXES.map((x) => (
+                      <SelectItem key={x.value} value={x.value}>
+                        {x.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label="Date of birth" htmlFor="emp-birth" error={err("birthDate")} hint="Optional">
+                <Input id="emp-birth" type="date" max={today} value={draft.birthDate} onChange={(e) => set("birthDate", e.target.value)} aria-invalid={!!err("birthDate")} />
               </Field>
             </div>
           </fieldset>

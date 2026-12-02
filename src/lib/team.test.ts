@@ -26,8 +26,14 @@ describe("team helpers", () => {
     const issouf = employeeLeaveStats(byId.get("emp-issouf")!, seed, TODAY);
     expect(issouf.contract).toBe(32);
     expect(issouf.available).toBe(32 + 6 - 10);
-    // Rasmata: hired Sep 1 → four full months → 10 days
-    expect(employeeLeaveStats(byId.get("emp-rasmata")!, seed, TODAY).contract).toBe(10);
+    // Rasmata: hired Sep 1 → four full months → 10 days, plus 2 young-mother days (art. 182):
+    // she was 21 on 1 January 2026 and has one approved child, so 12
+    const rasmata = employeeLeaveStats(byId.get("emp-rasmata")!, seed, TODAY);
+    expect(rasmata).toMatchObject({ contract: 12, youngMother: 2, youngMotherChildren: 1 });
+    // She turns 22 in November 2026, so the bonus is gone in 2027
+    expect(employeeLeaveStats(byId.get("emp-rasmata")!, seed, "2027-03-01").youngMother).toBe(0);
+    // She is the only one in the seed it applies to (Yacouba is under 22 but a man)
+    expect(team.filter((e) => employeeLeaveStats(e, seed, TODAY).youngMother > 0).map((e) => e.id)).toEqual(["emp-rasmata"]);
   });
 
   it("knows who is away", () => {
