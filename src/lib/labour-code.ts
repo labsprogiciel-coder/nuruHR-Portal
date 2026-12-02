@@ -1,5 +1,5 @@
 import { addDays, addMonths, daysInMonth, diffDays } from "./dates";
-import type { Dependent, Employee, LeaveType, TrialCategory } from "./types";
+import type { Dependent, Employee, FixedTermContract, FixedTermExemption, LeaveType, TrialCategory } from "./types";
 
 /**
  * Leave rules from the Burkina Faso Labour Code: Loi n° 013-2026/ALP du 6 mai 2026, promulgated by
@@ -169,7 +169,15 @@ const TRIAL_LENGTH: Record<TrialCategory, { days: number } | { months: number }>
 export function trialLastDay(start: string, category: TrialCategory, periods = 1): string {
   const length = TRIAL_LENGTH[category];
   if ("days" in length) return addDays(start, length.days * periods - 1);
-  const months = length.months * periods;
+  return lastDayAfterMonths(start, length.months * periods);
+}
+
+/**
+ * Last day of a period of `months` calendar months from `start`: start + months − 1 day. When the
+ * target month has no such day (one month from 31 January), the period ends on that month's last
+ * day.
+ */
+function lastDayAfterMonths(start: string, months: number): string {
   const same = addMonths(start, months);
   // addMonths clamps to the month's last day when the day doesn't exist there
   const clamped = Number(start.slice(8, 10)) > daysInMonth(`${same.slice(0, 7)}-01`);
@@ -191,4 +199,142 @@ export function latestTrialEnd(start: string, category: TrialCategory, opts: { r
   const end = trialLastDay(start, category, opts.renewed ? 1 + TRIAL_MAX_RENEWALS : 1);
   const extension = Math.min(Math.max(0, Math.floor(opts.extensionDays ?? 0)), trialLengthDays(start, category));
   return addDays(end, extension);
+}
+
+/**
+ * Fixed-term contracts (contrat de travail à durée déterminée, CDD), art. 56–71.
+ * A CDD has an end fixed in advance by both parties; a contract for a specific job whose length
+ * can't be known precisely, or one that ends with a future event of unknown date, is fixed-term
+ * too (art. 56). Seasonal contracts end with the season (art. 57–58).
+ *
+ * Art. 59: "Le contrat de travail à durée déterminée ne peut être conclu avec le même travailleur
+ * plus de trois fois ou renouvelé plus de deux fois. Le renouvellement du contrat de travail à durée
+ * déterminée ou la prolongation de sa durée équivaut à la conclusion d'un nouveau contrat. La
+ * poursuite des services au-delà des cas prévus à l'alinéa 1 constitue de plein droit l'exécution
+ * d'un contrat de travail à durée indéterminée."
+ */
+export const CDD_MAX_CONTRACTS = 3;
+export const CDD_MAX_RENEWALS = 2;
+/** "Sauf lorsque son terme est imprécis, [le CDD] ne peut être conclu pour une durée supérieure à deux ans." (art. 61) */
+export const CDD_MAX_MONTHS = 24;
+
+/** The art. 60 cases, with the short label used on pills and the longer one in the select. */
+export const EXEMPTIONS: { value: FixedTermExemption; short: string; label: string }[] = [
+  { value: "one-day", short: "One day", label: "Job of one day or less, paid by the hour or day" },
+  { value: "activity-peak", short: "Activity peak", label: "Extra staff for a temporary rise in activity" },
+  { value: "replacement", short: "Replacement", label: "Replacing a worker whose contract is suspended" },
+  { value: "seasonal", short: "Seasonal", label: "Seasonal work" },
+  { value: "sector", short: "Sector", label: "Sector where permanent contracts aren't usual" },
+];
+
+export const exemptionLabel = (v: FixedTermExemption) => EXEMPTIONS.find((x) => x.value === v)?.short ?? v;
+
+export type FixedTermCount = { contracts: number; renewals: number; overLimit: boolean };
+
+/**
+ * Where an employee stands against the art. 59 limits.
+ * ASSUMPTION (to confirm with a labour lawyer): entries recorded under an art. 60 exemption are
+ * left out entirely. Among the others, a renewal (or extension) counts as a renewal and also as a
+ * contract, since art. 59 al. 2 treats it as the conclusion of a new contract. So at most 3
+ * counted entries in all, of which at most 2 renewals.
+ */
+export function fixedTermCount(entries: Pick<FixedTermContract, "kind" | "exemption">[] | undefined): FixedTermCount {
+  const counted = (entries ?? []).filter((x) => !x.exemption);
+  const contracts = counted.length;
+  const renewals = counted.filter((x) => x.kind === "renewal").length;
+  return { contracts, renewals, overLimit: contracts > CDD_MAX_CONTRACTS || renewals > CDD_MAX_RENEWALS };
+}
+
+/**
+ * Whether one more counted entry would pass the art. 59 limits: a new contract (3 already
+ * counted) or a renewal (3 contracts, or 2 renewals, already counted).
+ */
+export function fixedTermAtLimit(entries: Pick<FixedTermContract, "kind" | "exemption">[] | undefined): boolean {
+  const list = entries ?? [];
+  return fixedTermCount([...list, { kind: "contract" }]).overLimit || fixedTermCount([...list, { kind: "renewal" }]).overLimit;
+}
+
+/**
+ * The latest `to` allowed for an entry starting on `from` (art. 61).
+ * ASSUMPTION (to confirm with a labour lawyer): the two years apply to each contract, renewal or
+ * extension on its own, counted as 24 calendar months less a day (from 1 March 2026: 29 February
+ * 2028). An entry whose end isn't fixed in advance has no limit.
+ */
+export function fixedTermLastDay(from: string): string {
+  return lastDayAfterMonths(from, CDD_MAX_MONTHS);
+}
+
+/** "At most 2 years (art. 61)" when the entry runs past fixedTermLastDay; null otherwise. */
+export function fixedTermLengthProblem(e: Pick<FixedTermContract, "from" | "to">): string | null {
+  return e.from && e.to && e.to > fixedTermLastDay(e.from) ? "At most 2 years (art. 61)" : null;
+}
+
+/**
+ * The latest run of fixed-term entries without a break: the entries, oldest first, that each
+ * start at most one day after the previous one ends.
+ * ASSUMPTION: a single day off between two contracts (ends on the 31st, the next starts on the
+ * 2nd) doesn't break the run; two or more days do. An entry with no fixed end runs until `today`.
+ * This is shown as information only: the Code limits each contract to two years (art. 61), not
+ * the run.
+ */
+export function currentRun<T extends Pick<FixedTermContract, "from" | "to">>(entries: T[] | undefined, today: string): T[] {
+  const sorted = [...(entries ?? [])].sort((a, b) => a.from.localeCompare(b.from));
+  if (!sorted.length) return [];
+  let start = sorted.length - 1;
+  while (start > 0) {
+    const prev = sorted[start - 1];
+    const prevEnd = prev.to ?? (today > prev.from ? today : prev.from);
+    // diffDays 1: back to back; 2: one day off
+    if (diffDays(prevEnd, sorted[start].from) > 2) break;
+    start--;
+  }
+  return sorted.slice(start);
+}
+
+/**
+ * Calendar months from `from` to `to`, both included, to one decimal: whole months, then the
+ * days left over as a share of 30. 1 March to 31 May is 3; 17 November to 31 December the next
+ * year is 13.5.
+ */
+export function monthsSpan(from: string, to: string): number {
+  if (to < from) return 0;
+  let months = 0;
+  while (lastDayAfterMonths(from, months + 1) <= to) months++;
+  const rest = months ? diffDays(lastDayAfterMonths(from, months), to) : diffDays(from, to) + 1;
+  return Math.round((months + rest / 30) * 10) / 10;
+}
+
+/** Months covered by the current run (see currentRun), up to its last day or `today` if open. */
+export function runMonths(entries: Pick<FixedTermContract, "from" | "to">[] | undefined, today: string): number {
+  const run = currentRun(entries, today);
+  if (!run.length) return 0;
+  const last = run[run.length - 1];
+  return monthsSpan(run[0].from, last.to ?? (today > last.from ? today : last.from));
+}
+
+/** The CDD, its renewal or extension must be in writing; without it the contract is permanent (art. 62). */
+export const UNSIGNED_WARNING = "Not signed: counts as permanent (art. 62)";
+
+/**
+ * Non-nationals: a CDD needs the labour inspectorate's visa before work starts (art. 63–65); it
+ * is treated as granted with no answer within 15 days, and without it the contract is void. A
+ * permanent contract (CDI) needs it too, renewed every two years (art. 73).
+ */
+export const VISA_SILENCE_DAYS = 15;
+export const CDI_VISA_YEARS = 2;
+
+/** The day a CDI's work visa is due for renewal: two years after it was obtained (art. 73). */
+export function visaRenewalDue(workVisaOn: string): string {
+  return addMonths(workVisaOn, CDI_VISA_YEARS * 12);
+}
+
+/**
+ * The first day of a new fixed-term contract for someone back on a CDD after another contract
+ * type: today, unless their latest fixed-term entry is still running then (its next day).
+ */
+export function nextFixedTermFrom(entries: Pick<FixedTermContract, "from" | "to">[], today: string): string {
+  const last = entries[entries.length - 1];
+  if (!last) return today;
+  const after = addDays(last.to ?? last.from, 1);
+  return after > today ? after : today;
 }

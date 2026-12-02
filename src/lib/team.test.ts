@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { fixedTermCount } from "./labour-code";
 import { createSeed } from "./seed";
-import { allRequests, departmentBreakdown, employedIn, freezeRuns, monthShare, employeeLeaveStats, employees, hrAlerts, initialsOf, isCurrent, isOff, ME, trialStatus } from "./team";
+import { allRequests, departmentBreakdown, employedIn, fixedTermOverrun, freezeRuns, monthShare, employeeLeaveStats, employees, hrAlerts, initialsOf, isCurrent, isOff, ME, trialStatus } from "./team";
 import type { Employee } from "./types";
 
 const TODAY = "2026-10-31";
@@ -56,6 +57,19 @@ describe("team helpers", () => {
     expect(hrAlerts(team, "2026-11-01").some((a) => a.kind === "trial-end")).toBe(false);
     // Ousmane's CDD ends Dec 31: 61 days out, just past the default window
     expect(hrAlerts(team, TODAY, 61).at(-1)?.id).toBe("emp-ousmane-end");
+  });
+});
+
+describe("seeded fixed-term employee", () => {
+  it("has 2 of 3 contracts, 1 of 2 renewals, an exempt first contract and a visa", () => {
+    const ousmane = createSeed().team.find((e) => e.id === "emp-ousmane")!;
+    expect(fixedTermCount(ousmane.fixedTerms)).toEqual({ contracts: 2, renewals: 1, overLimit: false });
+    expect(ousmane.fixedTerms!.filter((x) => x.exemption).map((x) => x.exemption)).toEqual(["activity-peak"]);
+    expect(ousmane.fixedTerms!.every((x) => x.signedOn && x.documentName)).toBe(true);
+    // The contract end payroll and alerts use is the renewal's last day
+    expect(ousmane.contractEnd).toBe(ousmane.fixedTerms!.at(-1)!.to);
+    expect(ousmane).toMatchObject({ nonNational: true, workVisaOn: "2025-11-10" });
+    expect(ousmane.workVisaOn! <= ousmane.startDate).toBe(true);
   });
 });
 
@@ -189,5 +203,45 @@ describe("trialStatus", () => {
     expect(trialStatus(left("2026-10-15"), "2026-11-01")).toBeNull();
     // Even while the trial would still be running
     expect(trialStatus(left("2026-10-15"), "2026-10-26")).toBeNull();
+  });
+});
+
+describe("fixed-term and visa alerts", () => {
+  const cdd = { ...base, contract: "CDD" as const, contractEnd: "2026-11-30" };
+
+  it("asks to renew in writing or end a CDD inside the window", () => {
+    const alerts = hrAlerts([cdd], "2026-11-01");
+    expect(alerts).toMatchObject([{ id: "e1-end", kind: "contract-end", date: "2026-11-30", label: "Contract ends · renew in writing or end it (art. 59, 62)" }]);
+    // Other contracts keep the plain label
+    expect(hrAlerts([{ ...cdd, contract: "Intern" }], "2026-11-01")[0].label).toBe("Intern ends");
+    expect(hrAlerts([cdd], "2026-09-01").some((a) => a.kind === "contract-end")).toBe(false);
+  });
+
+  it("flags a CDD that ended while they kept working, without changing it", () => {
+    const alerts = hrAlerts([cdd], "2026-12-05");
+    expect(alerts).toMatchObject([{ id: "e1-ended", kind: "contract-ended", date: "2026-11-30", label: "Contract ended Nov 30 · still working means permanent (art. 59)" }]);
+    expect(fixedTermOverrun(cdd, "2026-12-05")).toBe(true);
+    expect(fixedTermOverrun(cdd, "2026-11-30")).toBe(false);
+    // Left on or before the end: nothing to flag
+    const left = { ...cdd, departure: { date: "2026-11-30", reason: "End of contract" as const, recordedAt: "" } };
+    expect(fixedTermOverrun(left, "2026-12-05")).toBe(false);
+    expect(hrAlerts([left], "2026-12-05")).toEqual([]);
+    // A departure recorded after the end doesn't cover the days in between
+    expect(fixedTermOverrun({ ...left, departure: { ...left.departure, date: "2026-12-15" } }, "2026-12-05")).toBe(true);
+    // Not a CDD, or no end: no alert
+    expect(fixedTermOverrun({ ...cdd, contract: "Intern" }, "2026-12-05")).toBe(false);
+    expect(fixedTermOverrun({ ...cdd, contractEnd: undefined }, "2026-12-05")).toBe(false);
+  });
+
+  it("reminds HR to renew a non-national CDI's visa every two years (art. 73)", () => {
+    const visa = { ...base, nonNational: true, workVisaOn: "2025-01-15" };
+    // Due Jan 15, 2027: inside the 60 days from Dec 1, and still listed once it's overdue
+    expect(hrAlerts([visa], "2026-12-01")).toMatchObject([{ id: "e1-visa", kind: "visa-renewal", date: "2027-01-15", label: "Work visa renewal due (art. 73)" }]);
+    expect(hrAlerts([visa], "2027-02-01").filter((a) => a.kind === "visa-renewal")).toHaveLength(1);
+    expect(hrAlerts([visa], "2026-11-01")).toEqual([]);
+    // Nationals, CDDs and a visa not on file: nothing
+    expect(hrAlerts([{ ...visa, nonNational: false }], "2026-12-01")).toEqual([]);
+    expect(hrAlerts([{ ...visa, contract: "CDD", contractEnd: "2027-12-31" }], "2026-12-01")).toEqual([]);
+    expect(hrAlerts([{ ...visa, workVisaOn: undefined }], "2026-12-01")).toEqual([]);
   });
 });

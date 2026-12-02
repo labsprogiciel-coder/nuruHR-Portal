@@ -1,6 +1,6 @@
 import { withDerivedCounts } from "./family";
 import { freezeRuns } from "./team";
-import type { AppState, Asset, Dependent, Employee, TeamRequest } from "./types";
+import type { AppState, Asset, Dependent, Employee, FixedTermContract, TeamRequest } from "./types";
 
 /** The calendar opens on the week shown in the design, with Tue Nov 10 selected. */
 export const DESIGN_DATE = "2026-11-10";
@@ -8,7 +8,7 @@ export const DESIGN_DATE = "2026-11-10";
 /** Used only for server rendering; the browser swaps in the real date on hydration. */
 export const SERVER_TODAY = "2026-10-26";
 
-export const STATE_VERSION = 13;
+export const STATE_VERSION = 14;
 
 const h = (hours: number, minutes = 0) => hours * 60 + minutes;
 
@@ -443,13 +443,25 @@ function seedData(): AppState {
     // be Nov 30, past that limit. It ends inside the 60-day alert window of SERVER_TODAY (Oct 26),
     // so the warning shows for the seed's fixed dates (and tests); on a later real date her trial
     // reads as "Ended". A later end would need a different category or start, and both are pinned.
+    // Ousmane is the fixed-term employee (art. 56–62). He came in for the end-of-year sales peak
+    // (exempt under art. 60, so not counted), then signed a CDD and one renewal: 2 of 3 contracts,
+    // 1 of 2 renewals. His contract end (Dec 31) is the renewal's last day, unchanged. He isn't a
+    // national: the inspectorate's visa came a week before he started (art. 63–65).
     team: [
       emp("emp-me", "Aminata Ouédraogo", "Product Designer", "Design", "Issouf Sawadogo", "Ouagadougou", "2023-09-01", "CDI", 850_000, { category: "staff", sex: "female", birthDate: "1994-03-12", carryoverDays: 4, allowances: { housing: 100_000, transport: 25_000 } }),
       emp("emp-mariam", "Mariam Traoré", "Managing Director", "Management", "—", "Ouagadougou", "2015-01-05", "CDI", 2_100_000, { category: "supervisor", sex: "female", birthDate: "1977-08-24", executive: true, allowances: { housing: 250_000, transport: 50_000, function: 150_000 } }),
       emp("emp-issouf", "Issouf Sawadogo", "Head of Product", "Product", "Mariam Traoré", "Ouagadougou", "2004-03-01", "CDI", 1_450_000, { category: "supervisor", sex: "male", carryoverDays: 6, executive: true, allowances: { housing: 150_000, transport: 40_000, function: 75_000 } }),
       emp("emp-boukary", "Boukary Compaoré", "Software Engineer", "Engineering", "Issouf Sawadogo", "Ouagadougou", "2021-06-14", "CDI", 950_000, { category: "supervisor", sex: "male", carryoverDays: 2, allowances: { housing: 100_000, transport: 25_000 } }),
       emp("emp-salimata", "Salimata Zongo", "Accountant", "Finance", "Mariam Traoré", "Ouagadougou", "2019-02-01", "CDI", 780_000, { category: "supervisor", sex: "female", birthDate: "1989-05-27", executive: true, allowances: { housing: 80_000, transport: 25_000 } }),
-      emp("emp-ousmane", "Ousmane Kaboré", "Sales Representative", "Sales", "Mariam Traoré", "Bobo-Dioulasso", "2025-11-17", "CDD", 450_000, { category: "staff", sex: "male", contractEnd: "2026-12-31", allowances: { transport: 30_000, other: 20_000 } }),
+      emp("emp-ousmane", "Ousmane Kaboré", "Sales Representative", "Sales", "Mariam Traoré", "Bobo-Dioulasso", "2025-11-17", "CDD", 450_000, {
+        category: "staff",
+        sex: "male",
+        contractEnd: "2026-12-31",
+        fixedTerms: OUSMANE_FIXED_TERMS,
+        nonNational: true,
+        workVisaOn: "2025-11-10",
+        allowances: { transport: 30_000, other: 20_000 },
+      }),
       emp("emp-rasmata", "Rasmata Ilboudo", "Customer Support Agent", "Operations", "Salimata Zongo", "Ouagadougou", "2026-09-01", "CDI", 380_000, { category: "staff", sex: "female", birthDate: "2004-11-02", trialEnd: "2026-10-31", trialRenewedOn: "2026-09-28", allowances: { transport: 20_000 } }),
       emp("emp-yacouba", "Yacouba Ouattara", "Data Intern", "Engineering", "Boukary Compaoré", "Ouagadougou", "2026-07-01", "Intern", 150_000, { category: "staff", sex: "male", birthDate: "2005-02-18", contractEnd: "2026-12-20" }),
     ],
@@ -533,6 +545,21 @@ function seedData(): AppState {
     ],
   };
 }
+
+const OUSMANE_FIXED_TERMS: FixedTermContract[] = [
+  {
+    id: "ft-ousmane-1",
+    kind: "contract",
+    from: "2025-11-17",
+    to: "2026-01-31",
+    signedOn: "2025-11-12",
+    documentName: "CDD Kaboré – fêtes 2025.pdf",
+    exemption: "activity-peak",
+    exemptionNote: "Extra sales staff for the year-end season",
+  },
+  { id: "ft-ousmane-2", kind: "contract", from: "2026-02-01", to: "2026-06-30", signedOn: "2026-01-26", documentName: "CDD Kaboré 2026.pdf" },
+  { id: "ft-ousmane-3", kind: "renewal", from: "2026-07-01", to: "2026-12-31", signedOn: "2026-06-22", documentName: "Avenant de renouvellement Kaboré.pdf" },
+];
 
 function emp(
   id: string,
