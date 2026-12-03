@@ -542,6 +542,24 @@ describe("pay deadlines, leave allowances and CNSS declarations (art. 218, 194, 
     expect(state().team.find((e) => e.id === "emp-yacouba")!.cnssDeclarations).toEqual({ hire });
   });
 
+  it("stores how a CDI ending was notified with the departure, and drops it with the departure", () => {
+    useAppStore.setState(createSeed());
+    const salimata = () => state().team.find((e) => e.id === "emp-salimata")!;
+    const notice = { notifiedOn: "2026-11-30", inWriting: true, reasonStated: false, motive: "x" };
+    state().recordDeparture("emp-salimata", { date: "2027-02-28", reason: "Dismissal", notice }, false);
+    expect(salimata().departure).toMatchObject({ date: "2027-02-28", reason: "Dismissal" });
+    expect(salimata().departure!.notice).toEqual(notice);
+    const withNewJob = { ...notice, reasonStated: true, leftEarlyForNewJob: true };
+    // Recorded again: the new notice replaces the old one
+    state().recordDeparture("emp-salimata", { date: "2026-11-30", reason: "Dismissal", notice: withNewJob }, false);
+    expect(salimata().departure!.notice).toEqual(withNewJob);
+    expect(state().markCnssDeclared("emp-salimata", "departure", "2026-12-01")).toBe(true);
+    expect(salimata().cnssDeclarations?.departure).toBe("2026-12-01");
+    state().cancelDeparture("emp-salimata");
+    expect(salimata().departure).toBeUndefined();
+    expect(salimata().cnssDeclarations?.departure).toBeUndefined();
+  });
+
   it("loads a v15 save: declarations and past leave allowances assumed done, paid months unchanged", () => {
     const seed = createSeed();
     // A v15 save: no declarations, no allowances

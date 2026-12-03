@@ -38,6 +38,20 @@ export const SEED_PAYOUTS: Record<string, NonNullable<Employee["payout"]>> = {
 /** Adds the demo payout details to employees that have none on file. */
 export const withSeedPayouts = (team: Employee[]) => team.map((e) => (e.payout || !SEED_PAYOUTS[e.id] ? e : { ...e, payout: SEED_PAYOUTS[e.id] }));
 
+/** Boukary's dismissal, notified on Nov 30 with 3 months' notice running past today (art. 75, 76, 90). */
+export const SEED_BOUKARY_DEPARTURE: NonNullable<Employee["departure"]> = {
+  date: "2027-02-28",
+  reason: "Dismissal",
+  note: "Performance below expectations in the 2026 reviews; improvement plan not met",
+  recordedAt: "2026-11-30T09:00:00.000Z",
+  notice: {
+    notifiedOn: "2026-11-30",
+    inWriting: true,
+    reasonStated: true,
+    motive: "insuffisance professionnelle constatée lors des évaluations de 2026, malgré le plan d'amélioration convenu",
+  },
+};
+
 export function createSeed(): AppState {
   const seed = seedData();
   // Each employee's dependent count comes from the family register.
@@ -466,13 +480,25 @@ function seedData(): AppState {
     // (exempt under art. 60, so not counted), then signed a CDD and one renewal: 2 of 3 contracts,
     // 1 of 2 renewals. His contract end (Dec 31) is the renewal's last day, unchanged. He isn't a
     // national: the inspectorate's visa came a week before he started (art. 63–65).
+    // Boukary was dismissed by a letter handed over on Nov 30: as a technician-grade worker
+    // (supervisor) his notice is 3 months (art. 76), to Feb 28, his last day. His approved annual
+    // leave starts Dec 7, less than 15 days after the letter, so the notice indemnity grows by a
+    // month (art. 90).
     // Awa joined on Nov 26 and her hire isn't declared to the CNSS yet: it is due within 8 days
     // (art. 432), by Dec 4. Everyone else's was declared on their start date (see createSeed).
     team: [
       emp("emp-me", "Aminata Ouédraogo", "Product Designer", "Design", "Issouf Sawadogo", "Ouagadougou", "2023-09-01", "CDI", 850_000, { category: "staff", sex: "female", birthDate: "1994-03-12", carryoverDays: 4, allowances: { housing: 100_000, transport: 25_000 } }),
       emp("emp-mariam", "Mariam Traoré", "Managing Director", "Management", "—", "Ouagadougou", "2015-01-05", "CDI", 2_100_000, { category: "supervisor", sex: "female", birthDate: "1977-08-24", executive: true, allowances: { housing: 250_000, transport: 50_000, function: 150_000 } }),
       emp("emp-issouf", "Issouf Sawadogo", "Head of Product", "Product", "Mariam Traoré", "Ouagadougou", "2004-03-01", "CDI", 1_450_000, { category: "supervisor", sex: "male", carryoverDays: 6, executive: true, allowances: { housing: 150_000, transport: 40_000, function: 75_000 } }),
-      emp("emp-boukary", "Boukary Compaoré", "Software Engineer", "Engineering", "Issouf Sawadogo", "Ouagadougou", "2021-06-14", "CDI", 950_000, { category: "supervisor", sex: "male", carryoverDays: 2, allowances: { housing: 100_000, transport: 25_000 } }),
+      emp("emp-boukary", "Boukary Compaoré", "Software Engineer", "Engineering", "Issouf Sawadogo", "Ouagadougou", "2021-06-14", "CDI", 950_000, {
+        category: "supervisor",
+        sex: "male",
+        carryoverDays: 2,
+        allowances: { housing: 100_000, transport: 25_000 },
+        departure: SEED_BOUKARY_DEPARTURE,
+        // Hire declared; the departure is declared once he has left (art. 432)
+        cnssDeclarations: { hire: "2021-06-14" },
+      }),
       emp("emp-salimata", "Salimata Zongo", "Accountant", "Finance", "Mariam Traoré", "Ouagadougou", "2019-02-01", "CDI", 780_000, { category: "supervisor", sex: "female", birthDate: "1989-05-27", executive: true, allowances: { housing: 80_000, transport: 25_000 } }),
       emp("emp-ousmane", "Ousmane Kaboré", "Sales Representative", "Sales", "Mariam Traoré", "Bobo-Dioulasso", "2025-11-17", "CDD", 450_000, {
         category: "staff",
