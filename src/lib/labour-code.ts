@@ -310,18 +310,15 @@ export function suspendedDays(requests: Pick<LeaveRequest, "type" | "status" | "
 }
 
 /**
- * The service start that seniority is counted from on `date`: the start date pushed later by the
- * days of approved Child care and Spouse care leave before `date`, which don't count as service
- * (art. 109). The real start date stays on file and is what "years at the company" shows.
+ * Whole years of service on `today` for seniority: years since the real start date, with `today`
+ * moved back by the days of approved Child care and Spouse care leave before it, which don't count
+ * as service (art. 109). Moving the end rather than the start keeps the anniversary on the real
+ * start date, so a suspension across 29 February can't cost a completed year. The real start date
+ * stays on file and is what "years at the company" shows.
  */
-export function serviceStart(startDate: string, requests: Pick<LeaveRequest, "type" | "status" | "from" | "to">[], date: string): string {
-  if (!startDate) return startDate;
-  return addDays(startDate, suspendedDays(requests, startDate, addDays(date, -1)));
-}
-
-/** Whole years of service on `today` for seniority, leaving out art. 109 suspensions (see serviceStart). */
 export function serviceYears(startDate: string, requests: Pick<LeaveRequest, "type" | "status" | "from" | "to">[], today: string): number {
-  return yearsOfService(serviceStart(startDate, requests, today), today);
+  if (!startDate) return 0;
+  return yearsOfService(startDate, addDays(today, -suspendedDays(requests, startDate, addDays(today, -1))));
 }
 
 export function seniorityBonusDays(years: number): number {

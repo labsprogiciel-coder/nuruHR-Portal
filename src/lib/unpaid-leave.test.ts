@@ -3,7 +3,6 @@ import {
   annualEntitlement,
   COUNTED_IN,
   DEDUCTED,
-  serviceStart,
   serviceYears,
   sickPayTier,
   suspendedDays,
@@ -219,16 +218,22 @@ describe("art. 109: suspensions don't earn paid leave or seniority", () => {
     expect(annualEntitlement(30, "2026-11-15", "2026-12-01", undefined, [r("Child care", "2026-11-15", "2026-12-31")])).toMatchObject({ base: 0, unpaidLeave: 2.5 });
   });
 
-  it("pushes the start of service back for seniority", () => {
+  it("leaves suspended days out of seniority", () => {
     const care = r("Child care", "2010-01-01", "2010-03-02"); // 61 days
-    expect(serviceStart("2006-01-15", [care], "2026-02-01")).toBe("2006-03-17");
     expect(serviceYears("2006-01-15", [], "2026-02-01")).toBe(20);
     expect(serviceYears("2006-01-15", [care], "2026-02-01")).toBe(19);
     // Leave after the date doesn't count yet
-    expect(serviceStart("2006-01-15", [care], "2009-12-31")).toBe("2006-01-15");
+    expect(serviceYears("2006-01-15", [care], "2009-12-31")).toBe(3);
+    expect(serviceYears("2006-01-15", [], "2009-12-31")).toBe(3);
     expect(annualEntitlement(30, "2006-01-15", "2026-02-01").seniority).toBe(2);
     expect(annualEntitlement(30, "2006-01-15", "2026-02-01", undefined, [care]).seniority).toBe(0);
-    expect(serviceStart("", [care], "2026-02-01")).toBe("");
+    expect(serviceYears("", [care], "2026-02-01")).toBe(0);
+    // A year completed before a suspension across 29 February stays completed
+    const leap = r("Child care", "2024-01-01", "2024-02-29"); // 60 days
+    expect(serviceYears("2023-01-01", [leap], "2024-03-01")).toBe(1);
+    expect(serviceYears("2023-01-01", [leap], "2024-12-31")).toBe(1);
+    expect(serviceYears("2023-01-01", [leap], "2025-01-01")).toBe(1);
+    expect(serviceYears("2023-01-01", [leap], "2025-03-02")).toBe(2);
   });
 
   it("moves the sick-pay tier with seniority (art. 113)", () => {

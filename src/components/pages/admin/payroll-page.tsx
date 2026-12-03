@@ -821,8 +821,9 @@ function RulesDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
         <section className="grid gap-1.5">
           <h3 className="t-14 text-fg">Unpaid leave · art. 180, 184, 186, 109, to verify</h3>
           <p className="t-14 leading-[1.45] text-fg-2">
-            Approved child care, spouse care, training or event and under-18 leave, counted as the request counts it (calendar or working days, public
-            holidays left out) for the days employed in the month. Each day takes off base salary ÷ {time.daysPerMonth}. Unpaid absence, sick leave and unpaid
+            Approved child care, spouse care, training or event and under-18 leave, for the days employed in the month. Child care and spouse care
+            suspend the contract, so every calendar day counts, public holidays included, even where the request&rsquo;s own count leaves them out.
+            Training or event and under-18 leave count as the request does (working or calendar days, public holidays left out). Each day takes off base salary ÷ {time.daysPerMonth}. Unpaid absence, sick leave and unpaid
             leave together never take off more than the month&rsquo;s base salary. Don&rsquo;t also enter these days as unpaid days.
           </p>
         </section>
