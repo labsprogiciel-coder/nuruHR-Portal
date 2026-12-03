@@ -8,6 +8,7 @@ import {
   departureInitiator,
   limitationDate,
   noticeEnd,
+  noticeCategory,
   noticeLength,
   noticeLengthLabel,
   otherParty,
@@ -135,7 +136,7 @@ export function noticeRows(
   if (n) {
     rows.push(["Notified on", formatLong(n.notifiedOn)]);
     if (dep.reason !== "Serious misconduct") {
-      const length = noticeLength(e.category);
+      const length = noticeLength(noticeCategory(e, n));
       const end = noticeEnd(n.notifiedOn, length);
       rows.push([
         "Notice (art. 76)",
@@ -186,7 +187,9 @@ const DOTS = "…………………………………………………………
  * The written notification of the end of a CDI (art. 75): a dismissal letter with its notice, a
  * dismissal for serious misconduct (no notice, art. 79), or the employer's acknowledgement of a
  * resignation. In French, ready to print or save as PDF. Without a recorded reason (motif), the
- * letter leaves a line to fill in by hand.
+ * letter leaves a line to fill in by hand. A last day before the end of the notice is stated too:
+ * on a dismissal the rest is waived and paid (art. 78) or left for a new job (art. 77); on a
+ * resignation the notice not served is owed (art. 78). The notice follows the recorded category.
  */
 export function printNoticeLetter(
   e: Pick<Employee, "name" | "sex" | "jobTitle" | "location" | "category">,
@@ -196,12 +199,16 @@ export function printNoticeLetter(
   const initiator = departureInitiator(dep.reason);
   if (!initiator) return;
   const n = dep.notice;
-  const length = noticeLength(e.category);
+  const length = noticeLength(noticeCategory(e, n));
   const end = noticeEnd(n.notifiedOn, length);
+  // A last day before the end of the notice: the rest of it isn't served (art. 77, 78)
+  const early = dep.date < end;
+  const lastDay = frenchDate(dep.date);
   const motive = n.motive?.trim() ? `<strong>${escapeHtml(n.motive.trim())}</strong>` : DOTS;
   const civility = e.sex === "female" ? "Madame" : e.sex === "male" ? "Monsieur" : "Madame, Monsieur";
   const name = escapeHtml(e.name);
   const notified = frenchDate(n.notifiedOn);
+  const dispensed = e.sex === "female" ? "dispensée" : e.sex === "male" ? "dispensé" : "dispensé(e)";
   const duringNotice = `Pendant le préavis, chaque partie reste tenue de ses obligations (article 77). Vous disposez de deux jours ouvrables par semaine, avec plein salaire, pour rechercher un emploi.`;
 
   let title: string;
@@ -221,15 +228,27 @@ export function printNoticeLetter(
     paragraphs = [
       `Nous vous notifions par la présente votre licenciement, pour le motif suivant : ${motive}.`,
       `Conformément aux articles 75 et 76 du Code du travail, vous bénéficiez d'un préavis de <strong>${frenchLength(length)}</strong>, qui court à compter de la remise de la présente lettre, le <strong>${notified}</strong>, et prend fin le <strong>${frenchDate(end)}</strong>.`,
-      `${duringNotice} Si vous devez occuper immédiatement un nouvel emploi, vous pourrez quitter l'entreprise avant la fin du préavis, après nous en avoir informés, sans payer d'indemnité (article 77).`,
+      // An early departure for a new job (art. 77) happens after this letter is handed over: it is
+      // shown on the file, not reported here. Only the employer's waiver (art. 78) is decided now.
+      ...(early && !n.leftEarlyForNewJob
+        ? [
+            `Votre dernier jour de travail est fixé au <strong>${lastDay}</strong> : vous serez ${dispensed} d'effectuer le reste du préavis, qui vous sera payé (article 78).`,
+            duringNotice,
+          ]
+        : [
+            `${duringNotice} Si vous devez occuper immédiatement un nouvel emploi, vous pourrez quitter l'entreprise avant la fin du préavis, après nous en avoir informés, sans payer d'indemnité (article 77).`,
+          ]),
     ];
   } else {
     title = "ACCUSÉ DE RÉCEPTION DE DÉMISSION";
     subject = "Votre démission";
     paragraphs = [
-      `Nous accusons réception de votre lettre de démission, qui nous a été remise le <strong>${notified}</strong>${n.motive?.trim() ? `, pour le motif suivant : ${motive}` : ""}.`,
+      `Nous accusons réception de votre lettre de démission, qui nous a été remise le <strong>${notified}</strong>, pour le motif suivant : ${motive}.`,
       `Conformément aux articles 75 et 76 du Code du travail, votre préavis de <strong>${frenchLength(length)}</strong> court à compter de cette date et prend fin le <strong>${frenchDate(end)}</strong>.`,
-      `${duringNotice} Si vous souhaitez partir avant la fin du préavis, une indemnité correspondant au préavis non effectué est due (article 78).`,
+      early
+        ? `Votre dernier jour de travail est fixé au <strong>${lastDay}</strong>, avant la fin du préavis : conformément à l'article 78, vous êtes redevable d'une indemnité correspondant au préavis non effectué.`
+        : `${duringNotice} Si vous souhaitez partir avant la fin du préavis, une indemnité correspondant au préavis non effectué est due (article 78).`,
+      ...(early ? [duringNotice] : []),
     ];
   }
 

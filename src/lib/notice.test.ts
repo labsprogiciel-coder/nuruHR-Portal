@@ -8,6 +8,7 @@ import {
   leaveSurcharge,
   limitationDate,
   noticeApplies,
+  noticeCategory,
   noticeEnd,
   noticeIndemnity,
   noticeLength,
@@ -19,7 +20,7 @@ import {
 } from "./notice";
 import { computePayslip } from "./payroll";
 import { createSeed } from "./seed";
-import type { DepartureNotice, PayrollRun, TeamRequest } from "./types";
+import type { DepartureNotice, PayrollRun, TeamRequest, TrialCategory } from "./types";
 
 // Base + housing = 360 000 a month; transport is left out
 const e = { id: "e", contract: "CDI" as const, category: "staff" as const, monthlySalary: 300_000, dependents: 0, allowances: { housing: 60_000, transport: 30_000 } };
@@ -292,6 +293,25 @@ describe("notice summary", () => {
     expect(s.notice?.length).toEqual({ months: 1, assumed: true });
   });
 
+  it("keeps the category recorded with the notice when the employee's category changes later", () => {
+    const recorded = { ...written, category: "staff" as const };
+    const at = (category: TrialCategory | undefined) =>
+      noticeSummary({ ...base, employee: { ...e, category }, leave: [leave("2026-11-25", "2026-12-05")], reason: "Dismissal", lastDay: "2026-12-10", notice: recorded })!;
+    const before = at("staff");
+    expect(before.notice).toMatchObject({ length: { months: 1, assumed: false }, end: "2026-12-19", shortfallDays: 9 });
+    expect(at("supervisor")).toEqual(before);
+    expect(at("hourly")).toEqual(before);
+    expect(at(undefined)).toEqual(before);
+    // The art. 90 surcharge basis follows the recorded category too
+    const hourly = noticeSummary({ ...base, employee: { ...e, category: "staff" }, leave: [leave("2026-11-25", "2026-12-05")], reason: "Dismissal", lastDay: "2026-12-10", notice: { ...written, category: "hourly" } })!;
+    expect(hourly.notice?.length).toEqual({ days: 8, assumed: false });
+    expect(hourly.surcharge).toMatchObject({ basis: "8 days' pay", assumed: false });
+    // An older record without it follows the employee's current category
+    expect(noticeCategory({ category: "supervisor" }, written)).toBe("supervisor");
+    expect(noticeCategory({ category: "supervisor" }, recorded)).toBe("staff");
+    expect(noticeCategory({}, written)).toBeUndefined();
+  });
+
   it("gives no notice for serious misconduct but still checks the letter", () => {
     const s = noticeSummary({ ...base, reason: "Serious misconduct", lastDay: "2026-11-20", notice: { ...written, inWriting: false } })!;
     expect(s.notice).toBeNull();
@@ -312,6 +332,7 @@ describe("the seeded dismissal", () => {
     const boukary = seed.team.find((x) => x.id === "emp-boukary")!;
     const dep = boukary.departure!;
     expect(dep.notice?.notifiedOn).toBe("2026-11-30");
+    expect(dep.notice?.category).toBe("supervisor");
     const s = noticeSummary({
       employee: boukary,
       reason: dep.reason,

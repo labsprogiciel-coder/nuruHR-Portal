@@ -91,6 +91,8 @@ export function DepartureDialog({
   const years = yearsOfService(e.startDate, draft.date || today);
   const days = Math.max(0, leaveLeft);
   const payout = Math.round((days * e.monthlySalary) / 30);
+  // Before their last day they still work with their equipment: it comes back from the Equipment page later
+  const assetsLater = !!draft.date && draft.date > today;
 
   // A CDI ended by one party: written notification (art. 75), notice (art. 76–78, 90)
   const written = !!draft.date && writtenNotificationApplies(e, draft.reason, draft.date);
@@ -111,6 +113,8 @@ export function DepartureDialog({
         reasonStated: notice.reasonStated,
         ...(draft.reason === "Dismissal" && notice.leftEarlyForNewJob ? { leftEarlyForNewJob: true } : {}),
         ...(notice.motive.trim() ? { motive: notice.motive.trim() } : {}),
+        // The category that sets the notice now, kept so a later edit doesn't rewrite it (art. 76, 90)
+        ...(e.category ? { category: e.category } : {}),
       }
     : undefined;
   const summary = recorded && !noticeError ? noticeSummary({ employee: e, reason: draft.reason, lastDay: draft.date, notice: recorded, runs, leave }) : null;
@@ -124,7 +128,11 @@ export function DepartureDialog({
             ev.preventDefault();
             if (dateError || noticeError) return;
             const reason = allowedReason(e, draft.date, draft.reason, leave);
-            record(e.id, { date: draft.date, reason, note: draft.note.trim() || undefined, ...(recorded && reason === draft.reason ? { notice: recorded } : {}) }, returnAssets);
+            record(
+              e.id,
+              { date: draft.date, reason, note: draft.note.trim() || undefined, ...(recorded && reason === draft.reason ? { notice: recorded } : {}) },
+              returnAssets && !assetsLater,
+            );
             onClose();
           }}
         >
@@ -258,10 +266,19 @@ export function DepartureDialog({
             {assets.length ? (
               <div className="grid gap-2 border-t border-hairline pt-3">
                 <div className="flex items-start gap-2.5">
-                  <Checkbox id="dep-assets" checked={returnAssets} onCheckedChange={(v) => setReturnAssets(v === true)} className="mt-0.5" />
+                  <Checkbox
+                    id="dep-assets"
+                    checked={returnAssets && !assetsLater}
+                    disabled={assetsLater}
+                    onCheckedChange={(v) => setReturnAssets(v === true)}
+                    className="mt-0.5"
+                  />
                   <Label htmlFor="dep-assets" className="t-14 grid gap-0.5 font-normal text-fg">
                     Mark their equipment as returned
                     <span className="t-12 text-fg-2">{assets.map((a) => a.name).join(", ")}</span>
+                    {assetsLater ? (
+                      <span className="t-12 text-fg-2">They keep it until their last day: return it to stock from the Equipment page on or after {formatLong(draft.date)}.</span>
+                    ) : null}
                   </Label>
                 </div>
               </div>

@@ -348,6 +348,13 @@ export type DepartureNotice = {
   leftEarlyForNewJob?: boolean;
   /** The reason as written in the letter, used for the printed letter only */
   motive?: string;
+  /**
+   * The employee's category (art. 76) when the departure was recorded: it sets the notice length
+   * and the art. 90 surcharge basis, so editing the category later doesn't rewrite them. Not set on
+   * records made before it existed, or when the file had no category: the employee's current
+   * category is used then, and none at all means staff, assumed (see noticeCategory in notice.ts).
+   */
+  category?: TrialCategory;
 };
 
 /** A month's payroll once HR has acted on it; months with no entry are drafts. */

@@ -71,6 +71,20 @@ describe("equipment", () => {
     expect(asset("as-8").employeeId).toBe("emp-me");
   });
 
+  it("leaves equipment with someone leaving until their last day has come", () => {
+    useAppStore.setState(createSeed());
+    const held = () => useAppStore.getState().assets.filter((a) => a.employeeId === "emp-ousmane").map((a) => a.id);
+    expect(held()).toEqual(["as-5", "as-6"]);
+    // Today is Dec 3: a last day after it keeps the equipment with them, even if asked to return it
+    useAppStore.getState().recordDeparture("emp-ousmane", { date: "2026-12-04", reason: "Resignation" }, true);
+    expect(held()).toEqual(["as-5", "as-6"]);
+    expect(asset("as-5")).toMatchObject({ status: "in-use", assignedOn: "2025-11-17" });
+    // Recorded again with today as the last day: back in stock
+    useAppStore.getState().recordDeparture("emp-ousmane", { date: "2026-12-03", reason: "Resignation" }, true);
+    expect(held()).toEqual([]);
+    expect(asset("as-5")).toMatchObject({ status: "in-stock", employeeId: null });
+  });
+
   it("tracks a reported problem through repair and back to stock", () => {
     useAppStore.getState().reportAssetIssue("as-2", "Screen flickers");
     expect(asset("as-2").issue?.note).toBe("Screen flickers");
@@ -548,11 +562,12 @@ describe("pay deadlines, leave allowances and CNSS declarations (art. 218, 194, 
     const notice = { notifiedOn: "2026-11-30", inWriting: true, reasonStated: false, motive: "x" };
     state().recordDeparture("emp-salimata", { date: "2027-02-28", reason: "Dismissal", notice }, false);
     expect(salimata().departure).toMatchObject({ date: "2027-02-28", reason: "Dismissal" });
-    expect(salimata().departure!.notice).toEqual(notice);
+    // The category that set the notice is kept with it (art. 76, 90)
+    expect(salimata().departure!.notice).toEqual({ ...notice, category: "supervisor" });
     const withNewJob = { ...notice, reasonStated: true, leftEarlyForNewJob: true };
     // Recorded again: the new notice replaces the old one
     state().recordDeparture("emp-salimata", { date: "2026-11-30", reason: "Dismissal", notice: withNewJob }, false);
-    expect(salimata().departure!.notice).toEqual(withNewJob);
+    expect(salimata().departure!.notice).toEqual({ ...withNewJob, category: "supervisor" });
     expect(state().markCnssDeclared("emp-salimata", "departure", "2026-12-01")).toBe(true);
     expect(salimata().cnssDeclarations?.departure).toBe("2026-12-01");
     state().cancelDeparture("emp-salimata");

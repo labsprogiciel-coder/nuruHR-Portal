@@ -48,6 +48,7 @@ export const SEED_BOUKARY_DEPARTURE: NonNullable<Employee["departure"]> = {
     notifiedOn: "2026-11-30",
     inWriting: true,
     reasonStated: true,
+    category: "supervisor",
     motive: "insuffisance professionnelle constatée lors des évaluations de 2026, malgré le plan d'amélioration convenu",
   },
 };

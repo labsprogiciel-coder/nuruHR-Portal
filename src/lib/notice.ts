@@ -79,6 +79,16 @@ export function noticeLength(category: TrialCategory | undefined): NoticeLength 
   return { months: NOTICE_RULES.staffMonths, assumed: !category };
 }
 
+/**
+ * The category that sets the notice (art. 76) and the art. 90 surcharge basis: the one stored on
+ * the notice when the departure was recorded, so a later edit of the employee's category doesn't
+ * change it. Older records, and records made while the file had no category, fall back to the
+ * employee's current category (undefined: staff, assumed). No migration: the field is optional.
+ */
+export function noticeCategory(e: Pick<Employee, "category">, n: Pick<DepartureNotice, "category">): TrialCategory | undefined {
+  return n.category ?? e.category;
+}
+
 /** "8 days", "1 month", "3 months" */
 export function noticeLengthLabel(length: NoticeSpan): string {
   if ("days" in length) return `${length.days} ${length.days === 1 ? "day" : "days"}`;
@@ -314,7 +324,8 @@ export function noticeSummary(input: {
   let notice: NoticeSummary["notice"] = null;
   let surcharge: NoticeSummary["surcharge"] = null;
   if (noticeApplies(e, reason, lastDay)) {
-    const length = noticeLength(e.category);
+    const category = noticeCategory(e, n);
+    const length = noticeLength(category);
     const end = noticeEnd(n.notifiedOn, length);
     const shortfallDays = noticeShortfall(n.notifiedOn, lastDay, length);
     const leftEarly = initiator === "employer" && !!n.leftEarlyForNewJob;
@@ -327,7 +338,7 @@ export function noticeSummary(input: {
       indemnity: shortfallDays > 0 && !leftEarly ? { owedBy: initiator, amount: noticeIndemnity(pay.monthly, n.notifiedOn, length, shortfallDays) } : null,
       leftEarlyForNewJob: leftEarly && shortfallDays > 0,
     };
-    const s = leaveSurcharge(e, leave, n.notifiedOn, servedTo, pay.monthly);
+    const s = leaveSurcharge({ category }, leave, n.notifiedOn, servedTo, pay.monthly);
     surcharge = s ? { ...s, owedBy: initiator } : null;
   }
   return {
