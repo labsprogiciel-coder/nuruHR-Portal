@@ -23,10 +23,11 @@ describe("team helpers", () => {
   });
 
   it("adds the seniority bonus and pro-rates the hiring year", () => {
-    // Issouf: 22 years → 30 + 2; 10 days approved this year, 2 free family days, 6 carried over
+    // Issouf: 22 years → 30 + 2, less 5 for his 61 days of spouse care (art. 109: 30 ÷ 12 × 61 ÷ 30,
+    // to the half day); 10 days approved this year, 2 free family days, 6 carried over
     const issouf = employeeLeaveStats(byId.get("emp-issouf")!, seed, TODAY);
-    expect(issouf.contract).toBe(32);
-    expect(issouf.available).toBe(32 + 6 - 10);
+    expect(issouf).toMatchObject({ contract: 27, seniority: 2, unpaidLeave: 5 });
+    expect(issouf.available).toBe(27 + 6 - 10);
     // Rasmata: hired Sep 1 → four full months → 10 days, plus 2 young-mother days (art. 182):
     // she was 21 on 1 January 2026 and has one approved child, so 12
     const rasmata = employeeLeaveStats(byId.get("emp-rasmata")!, seed, TODAY);

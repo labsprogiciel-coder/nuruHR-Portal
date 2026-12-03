@@ -34,7 +34,7 @@ export function createSeed(): AppState {
   // Each employee's dependent count comes from the family register.
   const team = withDerivedCounts(withSeedPayouts(seed.team), seed.dependents);
   // September and October are closed: their payslips are frozen like any validated month.
-  return { ...seed, team, payrollRuns: freezeRuns(seed.payrollRuns, team, allRequests(seed)) };
+  return { ...seed, team, payrollRuns: freezeRuns(seed.payrollRuns, team, allRequests(seed), seed.holidays) };
 }
 
 function seedData(): AppState {
@@ -485,6 +485,12 @@ function seedData(): AppState {
       teamReq("tr-10", "emp-issouf", "approved", "Family event", "2026-05-12", "2026-05-13", 2, "Funeral in Koudougou", "2026-05-11"),
       // Over a month in hospital: under a year of service, so 1 month full pay then half pay (art. 113)
       teamReq("tr-11", "emp-ousmane", "approved", "Sick", "2026-10-02", "2026-11-03", 23, "Hospitalised after a road accident (not work-related) · medical certificate uploaded", "2026-10-02"),
+      // Unpaid (art. 186): 3 working days, so November's payslip takes them off
+      teamReq("tr-12", "emp-boukary", "approved", "Training or event", "2026-11-18", "2026-11-20", 3, "National cybersecurity training, at the ministry’s request", "2026-10-30"),
+      // Art. 184: 6 months once she is back from maternity leave, asked months ahead (Jun 1 + 6 months − 1 day)
+      teamReq("tr-13", "emp-salimata", "pending", "Child care", "2027-06-01", "2027-11-30", 179, "To look after the baby after maternity leave", "2026-11-20"),
+      // Art. 109 point 15: 61 days off, so 5 fewer days of paid leave this year and seniority pushed back
+      teamReq("tr-14", "emp-issouf", "approved", "Spouse care", "2026-03-02", "2026-05-01", 57, "Wife’s surgery and recovery", "2026-02-20"),
     ],
     payrollRuns: {
       "2026-09": { month: "2026-09", status: "paid", validatedAt: "2026-09-25T09:00:00.000Z", paidAt: "2026-09-30T09:00:00.000Z" },

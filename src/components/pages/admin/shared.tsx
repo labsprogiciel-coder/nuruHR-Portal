@@ -13,6 +13,7 @@ import { birthCheck, CDD_MAX_CONTRACTS, DEDUCTED, FAMILY_EVENT_DAYS, fixedTermAt
 import { formatDays, LEAVE_COLORS, type LeaveStats } from "@/lib/leave";
 import { allRequests, employeeLeaveStats, employees as withProfile, isCurrent } from "@/lib/team";
 import type { Employee, TeamRequest } from "@/lib/types";
+import { childCareCheck, isUnpaid } from "@/lib/unpaid-leave";
 import { cn } from "@/lib/utils";
 import { useToday } from "@/hooks/use-today";
 import { useAppStore } from "@/stores/app-store";
@@ -102,6 +103,11 @@ export function maternityNote(r: Pick<TeamRequest, "extensionWeeks">) {
 export function balanceNote(r: TeamRequest, stats: LeaveStats | undefined) {
   if (r.type === "Sick") return "Not deducted · needs a medical certificate";
   if (r.type === "Maternity") return maternityNote(r);
+  if (isUnpaid(r.type)) {
+    // The notice is measured from when it was sent (art. 184); the other limits were checked then
+    const late = r.type === "Child care" && !!childCareCheck(r, [], r.submittedAt.slice(0, 10)).warning;
+    return `Unpaid · not deducted${late ? " · asked less than a month ahead (art. 184)" : ""}`;
+  }
   if (!stats) return null;
   // Pending requests are already counted in the stats, so these are the figures after approval.
   if (r.type === "Family event") {
@@ -226,6 +232,7 @@ export function TeamRequestDialog({
           ...(r.birthDate ? [["Birth", formatLong(r.birthDate)]] : []),
         ] as [string, React.ReactNode][])
       : []),
+    ...(r.type === "Child care" && r.seriousIllness ? ([["Child", "Seriously ill · up to 1 year, no notice (art. 184)"]] as [string, React.ReactNode][]) : []),
     ["Submitted", formatLong(r.submittedAt.slice(0, 10))],
     ...(balance ? ([["Balance", balance]] as [string, React.ReactNode][]) : []),
     ...(r.status === "declined" && r.declineReason ? ([["Reason given", r.declineReason]] as [string, React.ReactNode][]) : []),

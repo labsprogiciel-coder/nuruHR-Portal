@@ -20,12 +20,14 @@ import { COUNTED_IN, DEDUCTED, FAMILY_EVENT_DAYS, MATERNITY_WEEKS, maternityEnd 
 import { computeLeaveStats, formatDays, LEAVE_COLORS, LEAVE_TYPES, overlappingRequest } from "@/lib/leave";
 import { requestSickPay, sickSplitLabel } from "@/lib/sick-pay";
 import type { LeaveRequest, LeaveType } from "@/lib/types";
+import { isUnpaid, unpaidLeaveCheck, unpaidLeaveHint } from "@/lib/unpaid-leave";
 import { useToday } from "@/hooks/use-today";
 import { useLeaveProfile } from "@/hooks/use-leave-profile";
 import { useAppStore, type RequestInput } from "@/stores/app-store";
 import { useCalendarStore } from "@/stores/calendar-store";
 import { Field } from "./field";
 import { maternityError, MaternityFields, type MaternityDraft } from "./maternity-fields";
+import { SeriousIllnessField } from "./unpaid-leave-fields";
 
 type Props = { open: boolean; session: number; onClose: () => void; requestId?: string; from?: string };
 
@@ -53,6 +55,7 @@ function initialInput(existing: LeaveRequest | undefined, from: string): Request
       dueDate: existing.dueDate,
       lateStartCertified: existing.lateStartCertified,
       extensionWeeks: existing.extensionWeeks,
+      seriousIllness: existing.seriousIllness,
     };
   }
   return { type: "Annual leave", from, to: from, allDay: true, start: 540, end: 780, notes: "" };
@@ -90,6 +93,13 @@ function RequestForm({ requestId, from, onDone }: { requestId?: string; from?: s
 
   const clash = overlappingRequest(requests, form, requestId);
   const maternity = form.type === "Maternity" ? maternityError(form, legacyMaternity) : null;
+  // Art. 180, 184, 186 and 109 limits for unpaid leave. Sending (or re-sending) the request files
+  // it today, so the art. 184 notice is measured from today.
+  const unpaid = unpaidLeaveCheck(
+    { type: form.type, from: form.from, to: form.allDay ? form.to : form.from, seriousIllness: form.seriousIllness },
+    requests.filter((r) => r.id !== requestId),
+    { today, holidays, birthDate: leaveProfile.birthDate, format: formatLong },
+  );
   const error =
     maternity ??
     (form.allDay && form.to < form.from
@@ -102,7 +112,9 @@ function RequestForm({ requestId, from, onDone }: { requestId?: string; from?: s
             ? `You already have ${clash.type.toLowerCase()} ${clash.status === "approved" ? "approved" : "awaiting approval"} for ${
                 clash.from === clash.to ? formatShort(clash.from) : `${formatShort(clash.from)} – ${formatShort(clash.to)}`
               }.`
-            : null);
+            : isUnpaid(form.type) && !form.allDay
+              ? "Unpaid leave is taken in full days."
+              : unpaid.error);
   // Sick and maternity leave never touch the allowance; family events only past the yearly free days.
   const deducted =
     form.type === "Family event" ? Math.max(0, measured.days - stats.familyLeft) : DEDUCTED[form.type] ? measured.days : 0;
@@ -129,12 +141,16 @@ function RequestForm({ requestId, from, onDone }: { requestId?: string; from?: s
       </DialogHeader>
 
       <div className="grid gap-4">
-        <Field label="Leave type" htmlFor="rq-type">
+        <Field label="Leave type" htmlFor="rq-type" hint={unpaidLeaveHint(form.type)}>
           <Select
             value={form.type}
             onValueChange={(v) =>
-              // Maternity leave is a fixed 14-week block, so prefill its end date.
-              v === "Maternity" ? setMaternity({ type: v, allDay: true }) : set("type", v as LeaveType)
+              // Maternity leave is a fixed 14-week block, so prefill its end date. Unpaid leave is in full days.
+              v === "Maternity"
+                ? setMaternity({ type: v, allDay: true })
+                : isUnpaid(v as LeaveType)
+                  ? setForm((f) => ({ ...f, type: v as LeaveType, allDay: true }))
+                  : set("type", v as LeaveType)
             }
           >
             <SelectTrigger id="rq-type" className="w-full">
@@ -215,6 +231,10 @@ function RequestForm({ requestId, from, onDone }: { requestId?: string; from?: s
           </div>
         ) : null}
 
+        {form.type === "Child care" ? (
+          <SeriousIllnessField idPrefix="rq" checked={!!form.seriousIllness} onChange={(v) => set("seriousIllness", v || undefined)} />
+        ) : null}
+
         <Field label="Notes" htmlFor="rq-notes">
           <Textarea
             id="rq-notes"
@@ -256,6 +276,11 @@ function RequestForm({ requestId, from, onDone }: { requestId?: string; from?: s
         {sickPay ? (
           <p className="t-12 leading-[1.4] text-fg-2" aria-live="polite">
             {sickSplitLabel(sickPay)} (art. 113, calendar days)
+          </p>
+        ) : null}
+        {!error && unpaid.warning ? (
+          <p className="t-12 flex items-start gap-1.5 leading-[1.4] text-warning" aria-live="polite">
+            <AlertTriangleIcon className="mt-px size-3.5 shrink-0" /> {unpaid.warning}
           </p>
         ) : null}
       </div>

@@ -58,6 +58,7 @@ import {
 } from "@/lib/payouts";
 import { requestsOf, sickMonth, type SickSplit } from "@/lib/sick-pay";
 import { employedIn, employmentEnd, monthShare } from "@/lib/team";
+import { unpaidLeaveMonth } from "@/lib/unpaid-leave";
 import type { Employee, PayoutMethod, PayrollInput, PayrollRun } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { selectWorkspaceName, useAppStore } from "@/stores/app-store";
@@ -95,6 +96,7 @@ export function PayrollPage() {
   const runs = useAppStore((s) => s.payrollRuns);
   const allInputs = useAppStore((s) => s.payrollInputs);
   const advances = useAppStore((s) => s.advances);
+  const holidays = useAppStore((s) => s.holidays);
   const validate = useAppStore((s) => s.validatePayroll);
   const reopen = useAppStore((s) => s.reopenPayroll);
   const markPaid = useAppStore((s) => s.markPayrollPaid);
@@ -129,14 +131,22 @@ export function PayrollPage() {
     for (const e of everyone) by[e.id] = sickMonth(requestsOf(requests, e.id), e.startDate, current, employmentEnd(e));
     return by;
   }, [everyone, requests, current]);
+  // Days of approved unpaid leave this month (art. 180, 184, 186, 109), while employed
+  const unpaidLeave = useMemo(() => {
+    const by: Record<string, number> = {};
+    for (const e of everyone) by[e.id] = unpaidLeaveMonth(requestsOf(requests, e.id), holidays, current, e.startDate, employmentEnd(e));
+    return by;
+  }, [everyone, requests, holidays, current]);
 
-  // Draft months follow today's salaries, this month's inputs and sick leave for whoever is
-  // employed that month; validated and paid months show exactly the frozen payslips.
+  // Draft months follow today's salaries, this month's inputs, sick and unpaid leave for whoever
+  // is employed that month; validated and paid months show exactly the frozen payslips.
   const lines = useMemo((): Record<string, Payslip> => {
     if (run?.lines) return Object.fromEntries(Object.entries(run.lines).map(([id, s]) => [id, normalizeSlip(s)]));
     const employed = everyone.filter((e) => employedIn(e, current));
-    return Object.fromEntries(employed.map((e) => [e.id, computePayslip(e, inputs[e.id], advanceDue[e.id] ?? 0, monthShare(e, current), sick[e.id])]));
-  }, [everyone, run, current, inputs, advanceDue, sick]);
+    return Object.fromEntries(
+      employed.map((e) => [e.id, computePayslip(e, inputs[e.id], advanceDue[e.id] ?? 0, monthShare(e, current), sick[e.id], unpaidLeave[e.id])]),
+    );
+  }, [everyone, run, current, inputs, advanceDue, sick, unpaidLeave]);
   // Former employees stay in the months they were paid for
   const staff = everyone.filter((e) => lines[e.id]);
   const totals = payrollTotals(staff.map((e) => lines[e.id]));
@@ -152,13 +162,13 @@ export function PayrollPage() {
 
   const exportPayroll = () =>
     downloadCsv(`payroll-${current}.csv`, [
-      ["Employee", "CNSS number", "Base", "Allowances", "Overtime", "Bonus", "Absence", "Sick leave", "Gross", "CNSS employee", "IUTS", "Net", "Advance", "To pay", "CNSS employer", "Employer cost"],
+      ["Employee", "CNSS number", "Base", "Allowances", "Overtime", "Bonus", "Absence", "Sick leave", "Unpaid leave", "Gross", "CNSS employee", "IUTS", "Net", "Advance", "To pay", "CNSS employer", "Employer cost"],
       ...staff.map((e) => {
         const s = lines[e.id];
         const allowances = Object.values(s.allowances).reduce((n, v) => n + (v ?? 0), 0);
-        return [e.name, e.cnssNumber, s.base, allowances, s.overtime, s.bonus, -s.absence, -(s.sick?.amount ?? 0), s.gross, s.cnssEmployee, s.iuts, s.net, s.advance, s.toPay, s.cnssEmployer, s.employerCost];
+        return [e.name, e.cnssNumber, s.base, allowances, s.overtime, s.bonus, -s.absence, -(s.sick?.amount ?? 0), -(s.unpaidLeave?.amount ?? 0), s.gross, s.cnssEmployee, s.iuts, s.net, s.advance, s.toPay, s.cnssEmployer, s.employerCost];
       }),
-      ["Total", "", "", "", "", "", "", "", totals.gross, totals.cnssEmployee, totals.iuts, totals.net, totals.advance, totals.toPay, totals.cnssEmployer, totals.employerCost],
+      ["Total", "", "", "", "", "", "", "", "", totals.gross, totals.cnssEmployee, totals.iuts, totals.net, totals.advance, totals.toPay, totals.cnssEmployer, totals.employerCost],
     ]);
 
   return (
@@ -238,7 +248,7 @@ export function PayrollPage() {
         <p className="t-12 flex items-start gap-2 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-tint)] px-3 py-2.5 leading-[1.45] text-fg">
           <InfoIcon className="mt-px size-3.5 shrink-0 text-[var(--status-warning)]" />
           <span>
-            Base salary, allowances, overtime, bonuses, unpaid absence, sick leave past the art. 113 allowance and advance repayments. CNSS rates are confirmed; the IUTS scale, the
+            Base salary, allowances, overtime, bonuses, unpaid absence, sick leave past the art. 113 allowance, unpaid leave and advance repayments. CNSS rates are confirmed; the IUTS scale, the
             allowance exemptions and the overtime premiums still need checking with your accountant (the Labour Code leaves overtime rates to a regulation, art. 155).{" "}
             <button type="button" className="text-brand underline" onClick={() => setRulesOpen(true)}>
               See the rules used
@@ -276,7 +286,7 @@ export function PayrollPage() {
           <ul className="divide-y divide-subtle">
             {staff.map((e) => {
               const s = lines[e.id];
-              const extra = run ? "" : [inputSummary(inputs[e.id]), s.sick ? "Sick leave" : ""].filter(Boolean).join(" · ");
+              const extra = run ? "" : [inputSummary(inputs[e.id]), s.sick ? "Sick leave" : "", s.unpaidLeave ? "Unpaid leave" : ""].filter(Boolean).join(" · ");
               const paidBy = payoutLabel(e);
               return (
                 <li key={e.id}>
@@ -331,6 +341,7 @@ export function PayrollPage() {
         advanceDue={open ? (advanceDue[open.id] ?? 0) : 0}
         share={open ? monthShare(open, current) : 1}
         sick={open ? sick[open.id] : undefined}
+        unpaidLeave={open ? unpaidLeave[open.id] : 0}
         editable={status === "draft"}
         month={current}
         company={company}
@@ -539,6 +550,7 @@ function PayslipDialog({
   advanceDue,
   share,
   sick,
+  unpaidLeave,
   editable,
   month,
   company,
@@ -552,6 +564,8 @@ function PayslipDialog({
   share: number;
   /** This month's sick days by pay (art. 113), for a draft month */
   sick: SickSplit | undefined;
+  /** This month's days of approved unpaid leave, for a draft month */
+  unpaidLeave: number;
   editable: boolean;
   month: string;
   company: string;
@@ -574,7 +588,7 @@ function PayslipDialog({
     absenceDays: Math.min(PAYROLL_RULES.time.daysPerMonth, num(draft.absenceDays)) || undefined,
     note: draft.note.trim() || undefined,
   };
-  const s = e && slip ? (editable ? computePayslip(e, parsed, advanceDue, share, sick) : slip) : null;
+  const s = e && slip ? (editable ? computePayslip(e, parsed, advanceDue, share, sick, unpaidLeave) : slip) : null;
   const { cnss, iuts } = PAYROLL_RULES;
   const changed = JSON.stringify(parsed) !== JSON.stringify(toParsed(input));
 
@@ -648,6 +662,9 @@ function PayslipDialog({
                 ...(s.bonus ? ([["Bonus", formatMoney(s.bonus)]] as SlipRow[]) : []),
                 ...(s.absence ? ([["Unpaid absence", `− ${formatMoney(s.absence)}`]] as SlipRow[]) : []),
                 ...(s.sick ? ([[sickLine(s.sick), `− ${formatMoney(s.sick.amount)}`]] as SlipRow[]) : []),
+                ...(s.unpaidLeave
+                  ? ([[`Unpaid leave (art. 180/184/186/109): ${plural(s.unpaidLeave.days, "day", "days")}`, `− ${formatMoney(s.unpaidLeave.amount)}`]] as SlipRow[])
+                  : []),
                 ["Gross salary", formatMoney(s.gross), "strong"],
               ]}
             />
@@ -799,6 +816,15 @@ function RulesDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
           <p className="t-14 leading-[1.45] text-fg-2">
             Approved sick leave, in calendar days. Each year, full pay then half pay for a number of 30-day months set by seniority on the first day
             off; beyond that, unpaid. A half-pay day takes off half of base salary ÷ {time.daysPerMonth}.
+          </p>
+        </section>
+        <section className="grid gap-1.5">
+          <h3 className="t-14 text-fg">Unpaid leave · art. 180, 184, 186, 109, to verify</h3>
+          <p className="t-14 leading-[1.45] text-fg-2">
+            Approved child care, spouse care, training or event and under-18 leave, for the days employed in the month. Child care and spouse care
+            suspend the contract, so every calendar day counts, public holidays included, even where the request&rsquo;s own count leaves them out.
+            Training or event and under-18 leave count as the request does (working or calendar days, public holidays left out). Each day takes off base salary ÷ {time.daysPerMonth}. Unpaid absence, sick leave and unpaid
+            leave together never take off more than the month&rsquo;s base salary. Don&rsquo;t also enter these days as unpaid days.
           </p>
         </section>
         <section className="grid gap-1.5">

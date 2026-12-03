@@ -18,7 +18,21 @@ export type CalEvent = {
 
 export type LeaveStatus = "approved" | "pending" | "declined" | "cancelled";
 
-export type LeaveType = "Annual leave" | "Sick" | "Family event" | "Maternity" | "Half-day leave" | "Personal";
+export type LeaveType =
+  | "Annual leave"
+  | "Sick"
+  | "Family event"
+  | "Maternity"
+  | "Half-day leave"
+  | "Personal"
+  /** Unpaid leave to look after a child (art. 184) */
+  | "Child care"
+  /** Unpaid absence to assist a sick spouse (art. 109 point 15) */
+  | "Spouse care"
+  /** Unpaid authorised absence for training, an association or representing the country (art. 186) */
+  | "Training or event"
+  /** Unpaid leave for workers under eighteen (art. 180 al. 2) */
+  | "Under-18 leave";
 
 export type LeaveRequest = {
   id: string;
@@ -45,6 +59,8 @@ export type LeaveRequest = {
   extensionWeeks?: number;
   /** Maternity only: the day the child was born, recorded by HR */
   birthDate?: string;
+  /** Child care only: the child is seriously ill, so up to a year and no notice needed (art. 184) */
+  seriousIllness?: boolean;
 };
 
 export type Holiday = {

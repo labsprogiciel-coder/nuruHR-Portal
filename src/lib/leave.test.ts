@@ -58,7 +58,7 @@ describe("leave rules", () => {
     expect(seniorityBonusDays(31)).toBe(6);
     expect(yearsOfService("2006-11-01", "2026-10-31")).toBe(19);
     expect(yearsOfService("2006-11-01", "2026-11-01")).toBe(20);
-    expect(annualEntitlement(30, "2006-01-15", "2026-10-26")).toEqual({ base: 30, seniority: 2, youngMother: 0, total: 32 });
+    expect(annualEntitlement(30, "2006-01-15", "2026-10-26")).toEqual({ base: 30, seniority: 2, youngMother: 0, unpaidLeave: 0, total: 32 });
     // Hired Jul 1: six full months → 15 days
     expect(annualEntitlement(30, "2026-07-01", "2026-10-26").total).toBe(15);
     // Hired Jul 10: July isn't a full month → 12.5 days
@@ -68,10 +68,10 @@ describe("leave rules", () => {
   it("adds the young-mother days to the entitlement and the balance", () => {
     const mother = { sex: "female" as const, birthDate: "2005-03-01", children: 2 };
     // Not pro-rated in the hiring year, like seniority: 15 + 4
-    expect(annualEntitlement(30, "2026-07-01", "2026-10-26", mother)).toEqual({ base: 15, seniority: 0, youngMother: 4, total: 19 });
+    expect(annualEntitlement(30, "2026-07-01", "2026-10-26", mother)).toEqual({ base: 15, seniority: 0, youngMother: 4, unpaidLeave: 0, total: 19 });
     expect(annualEntitlement(30, "2020-01-01", "2026-10-26", { ...mother, sex: "male" }).youngMother).toBe(0);
     // Hired for a later year: no entitlement yet, so no young-mother days either
-    expect(annualEntitlement(30, "2027-01-05", "2026-12-02", { ...mother, birthDate: "2006-05-01", children: 1 })).toEqual({ base: 0, seniority: 0, youngMother: 0, total: 0 });
+    expect(annualEntitlement(30, "2027-01-05", "2026-12-02", { ...mother, birthDate: "2006-05-01", children: 1 })).toEqual({ base: 0, seniority: 0, youngMother: 0, unpaidLeave: 0, total: 0 });
     const state = { requests: [], settings: { ...createSeed().settings, contractDays: 30, carryoverDays: 0 }, holidays: [] };
     const stats = computeLeaveStats({ ...state, profile: { startDate: "2024-01-01", ...mother } }, "2026-10-26");
     expect(stats).toMatchObject({ contract: 34, available: 34, seniority: 0, youngMother: 4, youngMotherChildren: 2 });

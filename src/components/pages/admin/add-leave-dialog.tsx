@@ -4,16 +4,18 @@ import { useState } from "react";
 import { AlertTriangleIcon } from "lucide-react";
 import { Field } from "@/components/dialogs/field";
 import { maternityError, MaternityFields, type MaternityDraft } from "@/components/dialogs/maternity-fields";
+import { SeriousIllnessField } from "@/components/dialogs/unpaid-leave-fields";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { formatShort } from "@/lib/dates";
+import { formatLong, formatShort } from "@/lib/dates";
 import { DEDUCTED, maternityEnd } from "@/lib/labour-code";
 import { countedDays, formatDays, LEAVE_COLORS, LEAVE_TYPES, overlappingRequest, plural, type LeaveStats } from "@/lib/leave";
 import { requestsOf, requestSickPay, sickSplitLabel } from "@/lib/sick-pay";
 import type { Employee, LeaveType, TeamRequest } from "@/lib/types";
+import { unpaidLeaveCheck, unpaidLeaveHint } from "@/lib/unpaid-leave";
 import { useAppStore } from "@/stores/app-store";
 
 // Full days only: part-day leave is requested by the employee, with its hours
@@ -50,7 +52,7 @@ export function AddLeaveDialog({
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-h-[92dvh] gap-5 overflow-y-auto p-5 sm:max-w-[480px]">
         {open ? (
-          <AddLeaveForm employee={employee} employees={employees} requests={requests} stats={stats} start={from ?? today} onClose={onClose} />
+          <AddLeaveForm employee={employee} employees={employees} requests={requests} stats={stats} start={from ?? today} today={today} onClose={onClose} />
         ) : null}
       </DialogContent>
     </Dialog>
@@ -63,6 +65,7 @@ function AddLeaveForm({
   requests,
   stats,
   start,
+  today,
   onClose,
 }: {
   employee?: Employee;
@@ -70,6 +73,7 @@ function AddLeaveForm({
   requests: TeamRequest[];
   stats: Map<string, LeaveStats>;
   start: string;
+  today: string;
   onClose: () => void;
 }) {
   const record = useAppStore((s) => s.recordLeave);
@@ -80,6 +84,7 @@ function AddLeaveForm({
   const [to, setTo] = useState(start);
   const [notes, setNotes] = useState("");
   const [maternity, setMaternity] = useState<MaternityDraft>({});
+  const [seriousIllness, setSeriousIllness] = useState(false);
   // Maternity leave is a fixed block: 14 weeks plus any extension, so its end follows the start
   const update = (next: { type?: LeaveType; from?: string; maternity?: MaternityDraft }) => {
     const t = next.type ?? type;
@@ -97,6 +102,17 @@ function AddLeaveForm({
   const days = from && to >= from ? countedDays(type, from, to, holidays).length : 0;
   const clash = person && from && to >= from ? overlappingRequest(requests.filter((r) => r.employeeId === person.id), { from, to, allDay: true }) : undefined;
   const maternityProblem = type === "Maternity" ? maternityError({ ...maternity, from }) : null;
+  // Art. 180, 184, 186 and 109 limits for unpaid leave, against their other requests. HR records
+  // leave already agreed, often asked for on paper earlier, so the art. 184 notice isn't checked.
+  const unpaid = person
+    ? unpaidLeaveCheck({ type, from, to, seriousIllness }, requestsOf(requests, person.id), {
+        today,
+        holidays,
+        birthDate: person.birthDate,
+        format: formatLong,
+        recorded: true,
+      })
+    : { error: null, warning: null };
   const errors = {
     who: person ? null : "Choose who the leave is for.",
     dates: maternityProblem ?? (!from || !to
@@ -109,7 +125,7 @@ function AddLeaveForm({
             ? `${person!.name.split(" ")[0]} already has ${clash.type.toLowerCase()} ${clash.status === "approved" ? "approved" : "awaiting approval"} for ${
                 clash.from === clash.to ? formatShort(clash.from) : `${formatShort(clash.from)} – ${formatShort(clash.to)}`
               }.`
-            : null),
+            : unpaid.error),
   };
   const valid = !errors.who && !errors.dates;
   const available = person ? stats.get(person.id)?.available : undefined;
@@ -123,7 +139,7 @@ function AddLeaveForm({
       onSubmit={(ev) => {
         ev.preventDefault();
         if (!valid || !person) return setShowErrors(true);
-        if (record(person.id, { type, from, to, notes, ...(type === "Maternity" ? maternity : {}) })) onClose();
+        if (record(person.id, { type, from, to, notes, ...(type === "Maternity" ? maternity : {}), seriousIllness })) onClose();
       }}
     >
       <DialogHeader className="gap-1.5">
@@ -148,7 +164,7 @@ function AddLeaveForm({
             </Select>
           </Field>
         )}
-        <Field label="Leave type" htmlFor="al-type" className="sm:col-span-2">
+        <Field label="Leave type" htmlFor="al-type" className="sm:col-span-2" hint={unpaidLeaveHint(type)}>
           <Select value={type} onValueChange={(v) => update({ type: v as LeaveType })}>
             <SelectTrigger id="al-type" className="w-full">
               <SelectValue />
@@ -177,6 +193,9 @@ function AddLeaveForm({
         {type === "Maternity" ? (
           <MaternityFields idPrefix="al" value={maternity} onChange={(patch) => update({ maternity: { ...maternity, ...patch } })} />
         ) : null}
+        {type === "Child care" ? (
+          <SeriousIllnessField idPrefix="al" className="sm:col-span-2" checked={seriousIllness} onChange={setSeriousIllness} />
+        ) : null}
         <Field label="Note" htmlFor="al-notes" hint="Optional" className="sm:col-span-2">
           <Textarea id="al-notes" rows={2} placeholder="e.g. Paper form signed on Nov 20" value={notes} onChange={(ev) => setNotes(ev.target.value)} />
         </Field>
@@ -201,6 +220,11 @@ function AddLeaveForm({
               </p>
             ) : null}
             {sickPay ? <p className="t-12 text-fg-2">{sickSplitLabel(sickPay)} (art. 113, calendar days)</p> : null}
+            {unpaid.warning ? (
+              <p className="t-12 flex items-start gap-1.5 text-warning">
+                <AlertTriangleIcon className="mt-px size-3.5 shrink-0" /> {unpaid.warning}
+              </p>
+            ) : null}
             {over ? (
               <p className="t-12 flex items-start gap-1.5 text-warning">
                 <AlertTriangleIcon className="mt-px size-3.5 shrink-0" /> This is more than their balance; the extra days may be unpaid leave.

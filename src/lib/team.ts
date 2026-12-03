@@ -3,7 +3,8 @@ import { breastfeedingPeriod, dependentChildCount, visaRenewalDue, yearsOfServic
 import { computeLeaveStats, type LeaveStats } from "./leave";
 import { computePayslip } from "./payroll";
 import { requestsOf, sickMonth } from "./sick-pay";
-import type { AppState, Employee, PayrollRun, TeamRequest } from "./types";
+import type { AppState, Employee, Holiday, PayrollRun, TeamRequest } from "./types";
+import { unpaidLeaveMonth } from "./unpaid-leave";
 
 /** The signed-in user's employee id: their profile and own requests stand in for this record. */
 export const ME = "emp-me";
@@ -67,11 +68,17 @@ export function monthShare(e: Pick<Employee, "startDate" | "contractEnd" | "depa
 
 /**
  * Gives closed months that have no saved payslips a frozen set, worked out from the team as it
- * is now, with the sick leave past the art. 113 allowance found in `requests` (everyone's, see
- * allRequests). Without them a closed month's payslips would be recalculated on every view and
- * change with each later raise. Months that already have payslips are left exactly as they are.
+ * is now, with the sick leave past the art. 113 allowance and the approved unpaid leave found in
+ * `requests` (everyone's, see allRequests; `holidays` for the days unpaid leave counts). Without
+ * them a closed month's payslips would be recalculated on every view and change with each later
+ * raise. Months that already have payslips are left exactly as they are.
  */
-export function freezeRuns(runs: Record<string, PayrollRun>, team: Employee[], requests: TeamRequest[] = []): Record<string, PayrollRun> {
+export function freezeRuns(
+  runs: Record<string, PayrollRun>,
+  team: Employee[],
+  requests: TeamRequest[] = [],
+  holidays: Holiday[] = [],
+): Record<string, PayrollRun> {
   return Object.fromEntries(
     Object.entries(runs).map(([month, run]) => [
       month,
@@ -82,7 +89,12 @@ export function freezeRuns(runs: Record<string, PayrollRun>, team: Employee[], r
             lines: Object.fromEntries(
               team
                 .filter((e) => employedIn(e, month))
-                .map((e) => [e.id, computePayslip(e, {}, 0, monthShare(e, month), sickMonth(requestsOf(requests, e.id), e.startDate, month, employmentEnd(e)))]),
+                .map((e) => {
+                  const own = requestsOf(requests, e.id);
+                  const end = employmentEnd(e);
+                  const sick = sickMonth(own, e.startDate, month, end);
+                  return [e.id, computePayslip(e, {}, 0, monthShare(e, month), sick, unpaidLeaveMonth(own, holidays, month, e.startDate, end))];
+                }),
             ),
           },
     ]),

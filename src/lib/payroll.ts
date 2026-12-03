@@ -76,7 +76,12 @@ export type Payslip = {
    * and what they take off. Absent when there are none, and on payslips frozen before it existed.
    */
   sick?: { half: number; unpaid: number; amount: number };
-  /** base + allowances + overtime + bonus − absence − sick leave */
+  /**
+   * Approved unpaid leave in the month (art. 180, 184, 186, 109 point 15): its days and what they
+   * take off. Absent when there is none, and on payslips frozen before it existed.
+   */
+  unpaidLeave?: { days: number; amount: number };
+  /** base + allowances + overtime + bonus − absence − sick leave − unpaid leave */
   gross: number;
   cnssBase: number;
   cnssEmployee: number;
@@ -131,7 +136,10 @@ export function variablePay(base: number, input: PayrollInput = {}) {
  * of the month they were employed (see `monthShare`): base salary and allowances are pro-rated
  * by it, while overtime and absence stay priced on the full monthly salary. `sick` is the month's
  * sick days at half pay and unpaid under art. 113 (see sickMonth in sick-pay.ts); it is taken off
- * on top of the unpaid absence, the two together never more than the base salary of the month.
+ * on top of the unpaid absence. `unpaidLeaveDays` is the month's approved unpaid leave (see
+ * unpaidLeaveMonth in unpaid-leave.ts, which counts a whole month on leave as 30 days), each day at
+ * the monthly salary ÷ 30 like an unpaid absence;
+ * absence, sick leave and unpaid leave together never take off more than the base salary of the month.
  */
 export function computePayslip(
   e: Pick<Employee, "monthlySalary" | "dependents" | "executive" | "allowances">,
@@ -139,6 +147,7 @@ export function computePayslip(
   advanceDue = 0,
   share = 1,
   sick?: Pick<SickSplit, "half" | "unpaid">,
+  unpaidLeaveDays = 0,
 ): Payslip {
   const { cnss, iuts } = PAYROLL_RULES;
   const part = Math.min(1, Math.max(0, share));
@@ -160,10 +169,13 @@ export function computePayslip(
   const absence = Math.min(variable.absence, base);
   const sickDays = sick && sick.half + sick.unpaid > 0 ? sick : null;
   const sickAmount = sickDays ? Math.min(sickDeduction(e.monthlySalary, sickDays), base - absence) : 0;
-  const gross = Math.max(0, base + allowanceTotal + overtime + bonus - absence - sickAmount);
+  const unpaidDays = Math.max(0, unpaidLeaveDays);
+  const unpaidAmount = unpaidDays ? Math.min(unpaidLeaveDeduction(e.monthlySalary, unpaidDays), base - absence - sickAmount) : 0;
+  const deducted = absence + sickAmount + unpaidAmount;
+  const gross = Math.max(0, base + allowanceTotal + overtime + bonus - deducted);
   const cnssBase = Math.min(gross, cnss.ceiling);
   const cnssEmployee = round(cnssBase * cnss.employee);
-  const abatement = round(Math.max(0, base - absence - sickAmount) * (e.executive ? iuts.abatement.executive : iuts.abatement.staff));
+  const abatement = round(Math.max(0, base - deducted) * (e.executive ? iuts.abatement.executive : iuts.abatement.staff));
   const taxable = Math.max(0, Math.floor((gross - exempt - cnssEmployee - abatement) / 100) * 100);
   const iutsBeforeReduction = round(progressiveTax(taxable));
   const reduction = iuts.familyReduction[Math.min(e.dependents, iuts.familyReduction.length - 1)];
@@ -181,6 +193,7 @@ export function computePayslip(
     bonus,
     absence,
     ...(sickDays ? { sick: { half: sickDays.half, unpaid: sickDays.unpaid, amount: sickAmount } } : {}),
+    ...(unpaidDays ? { unpaidLeave: { days: unpaidDays, amount: unpaidAmount } } : {}),
     gross,
     cnssBase,
     cnssEmployee,
@@ -197,6 +210,16 @@ export function computePayslip(
     cnssEmployer,
     employerCost: gross + cnssEmployer,
   };
+}
+
+/**
+ * What a month's unpaid leave takes off the salary: a full day's pay for each day, at the monthly
+ * salary ÷ 30, like an unpaid absence. Before the cap computePayslip applies.
+ * ASSUMPTION (to confirm with an accountant): a working day of Training or event is priced like a
+ * calendar day, at a thirtieth of the month.
+ */
+export function unpaidLeaveDeduction(monthlySalary: number, days: number): number {
+  return round(days * (monthlySalary / PAYROLL_RULES.time.daysPerMonth));
 }
 
 /** Payslips frozen before allowances and advances existed: read them with the new fields. */
