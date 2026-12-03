@@ -61,6 +61,13 @@ export type LeaveRequest = {
   birthDate?: string;
   /** Child care only: the child is seriously ill, so up to a year and no notice needed (art. 184) */
   seriousIllness?: boolean;
+  /**
+   * Approved annual leave only: the day the leave allowance (allocation de congé, art. 194) was
+   * paid, YYYY-MM-DD. Once recorded it is final: it is an entry of the pay register (art. 221).
+   */
+  allowancePaidOn?: string;
+  /** Approved annual leave only: the leave allowance paid, in FCFA (see allowancePaidOn) */
+  allowanceAmount?: number;
 };
 
 export type Holiday = {
@@ -270,6 +277,11 @@ export type Employee = {
   payout?: { method: PayoutMethod; account: string };
   /** How the breastfeeding breaks are taken, as agreed between the parties (art. 172) */
   breastfeedingArrangement?: string;
+  /**
+   * The days the hire and the departure were declared to the CNSS, YYYY-MM-DD (art. 432: within
+   * 8 days). Absent on files saved before v16; the migration assumes those were declared.
+   */
+  cnssDeclarations?: { hire?: string; departure?: string };
 };
 
 export type PayoutMethod = "wave" | "orange-money" | "pi-spi" | "bank" | "cash";

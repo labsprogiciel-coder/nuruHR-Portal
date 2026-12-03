@@ -34,7 +34,7 @@ export function RequestDetailsDialog({ open, onClose, requestId }: { open: boole
   const [confirming, setConfirming] = useState(false);
 
   if (!request) return null;
-  const canCancel = request.status === "pending" || (request.status === "approved" && request.from >= today);
+  const canCancel = !request.allowancePaidOn && (request.status === "pending" || (request.status === "approved" && request.from >= today));
 
   const rows: [string, React.ReactNode][] = [
     ["Leave type", request.type],
@@ -93,9 +93,11 @@ export function RequestDetailsDialog({ open, onClose, requestId }: { open: boole
                 <XIcon /> Cancel request
               </Button>
             )}
-            <Button variant="destructive" className="ml-auto" onClick={() => setConfirming(true)}>
-              <Trash2Icon /> Delete
-            </Button>
+            {!request.allowancePaidOn && (
+              <Button variant="destructive" className="ml-auto" onClick={() => setConfirming(true)}>
+                <Trash2Icon /> Delete
+              </Button>
+            )}
           </div>
           {request.status === "pending" && (
             <div className="-mx-5 -mb-5 flex items-center gap-2 border-t border-hairline bg-app px-5 py-3">

@@ -122,6 +122,7 @@ describe("placeholders and the seed", () => {
       "emp-ousmane": 0,
       "emp-rasmata": 1,
       "emp-yacouba": 0,
+      "emp-awa": 0,
     });
     expect(seed.dependents.filter((d) => d.status === "declared" && d.declaredBy === "employee")).toHaveLength(1);
     expect(seed.dependents.some((d) => needsReview(d, "2026-12-02"))).toBe(true);

@@ -244,7 +244,7 @@ function RequestRow({ request: r }: { request: LeaveRequest }) {
   const today = useToday();
   const setStatus = useAppStore((s) => s.setRequestStatus);
   const deleteRequest = useAppStore((s) => s.deleteRequest);
-  const canCancel = r.status === "pending" || (r.status === "approved" && r.from >= today);
+  const canCancel = !r.allowancePaidOn && (r.status === "pending" || (r.status === "approved" && r.from >= today));
 
   const showInCalendar = () => {
     useCalendarStore.getState().setDate(r.from);
@@ -334,10 +334,14 @@ function RequestRow({ request: r }: { request: LeaveRequest }) {
                 </DropdownMenuItem>
               </>
             )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onSelect={() => deleteRequest(r.id)}>
-              <Trash2Icon /> Delete
-            </DropdownMenuItem>
+            {!r.allowancePaidOn && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={() => deleteRequest(r.id)}>
+                  <Trash2Icon /> Delete
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

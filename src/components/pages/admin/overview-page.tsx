@@ -2,9 +2,12 @@
 
 import Link from "next/link";
 import { useMemo } from "react";
-import { ArrowRightIcon, CalendarCheck2Icon, CalendarHeartIcon, InboxIcon } from "lucide-react";
+import { ArrowRightIcon, BanknoteIcon, CalendarCheck2Icon, CalendarHeartIcon, InboxIcon, ShieldCheckIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { addDays, formatShort } from "@/lib/dates";
+import { addDays, formatShort, monthName } from "@/lib/dates";
+import { cnssDeclarationAlerts } from "@/lib/cnss-declarations";
+import { leaveAllowanceAttention, leaveAllowanceStatus } from "@/lib/leave-allowance";
+import { payAttention } from "@/lib/pay-deadlines";
 import { formatMoney } from "@/lib/money";
 import { computePayslip } from "@/lib/payroll";
 import { plural } from "@/lib/leave";
@@ -17,7 +20,8 @@ import { DepartmentChart } from "./department-chart";
 
 export function AdminOverviewPage() {
   const company = useAppStore(selectWorkspaceName);
-  const { today, employees, byId, stats, requests } = useTeam();
+  const { today, employees, everyone, byId, stats, requests } = useTeam();
+  const runs = useAppStore((s) => s.payrollRuns);
 
   const data = useMemo(() => {
     const pending = requests.filter((r) => r.status === "pending").sort((a, b) => a.from.localeCompare(b.from));
@@ -30,6 +34,50 @@ export function AdminOverviewPage() {
     const payroll = employees.reduce((n, e) => n + computePayslip(e).gross, 0);
     return { pending, offToday, away, permanent, payroll, alerts: hrAlerts(employees, today, 60, requests) };
   }, [requests, employees, today]);
+
+  // Legal deadlines: pay (art. 218), leave allowances (art. 194) and CNSS declarations (art. 432)
+  const deadlines = useMemo(() => {
+    const items: { id: string; href: string; who?: (typeof everyone)[number]; title: string; label: string; when: string; overdue: boolean }[] = [];
+    for (const a of payAttention(runs, today)) {
+      const overdue = a.status.kind === "overdue";
+      items.push({
+        id: `pay-${a.month}`,
+        href: "/admin/payroll",
+        title: `${monthName(a.month + "-01")} ${a.month.slice(0, 4)} salaries`,
+        label: `Pay by ${formatShort(a.status.deadline)} · art. 218, to verify`,
+        when: a.status.kind === "overdue" ? `${a.status.daysOverdue} ${a.status.daysOverdue === 1 ? "day" : "days"} late` : inDays(today, a.status.deadline),
+        overdue,
+      });
+    }
+    for (const r of leaveAllowanceAttention(requests, today)) {
+      const status = leaveAllowanceStatus(r, today);
+      const who = byId.get(r.employeeId);
+      if (!who) continue;
+      items.push({
+        id: `allowance-${r.id}`,
+        href: "/admin/payroll",
+        who,
+        title: who.name,
+        label: status.kind === "late" ? `Leave allowance not paid · leave started ${formatShort(r.from)} (art. 194, to verify)` : `Leave allowance due by ${formatShort(status.due)} (art. 194, to verify)`,
+        when: status.kind === "late" ? "Late" : inDays(today, status.due),
+        overdue: status.kind === "late",
+      });
+    }
+    for (const a of cnssDeclarationAlerts(everyone, today)) {
+      const who = byId.get(a.employeeId);
+      if (!who) continue;
+      items.push({
+        id: `cnss-${a.employeeId}-${a.kind}`,
+        href: `/admin/employees/${a.employeeId}`,
+        who,
+        title: who.name,
+        label: `Declare the ${a.kind === "hire" ? "hire" : "departure"} to the CNSS by ${formatShort(a.status.due)} (art. 432, to verify)`,
+        when: a.status.kind === "overdue" ? "Overdue" : inDays(today, a.status.due),
+        overdue: a.status.kind === "overdue",
+      });
+    }
+    return items;
+  }, [runs, requests, everyone, byId, today]);
 
   const departments = useMemo(() => departmentBreakdown(employees), [employees]);
   const waitingPeople = new Set(data.pending.map((r) => r.employeeId)).size;
@@ -122,6 +170,37 @@ export function AdminOverviewPage() {
           </div>
 
           <div className="grid gap-4 md:gap-5">
+            <Card>
+              <CardHeader title="Pay and CNSS deadlines" description="Salaries, leave allowances and CNSS declarations due soon or late" />
+              {deadlines.length === 0 ? (
+                <EmptyState icon={<ShieldCheckIcon />} title="Nothing due" hint="Salaries, leave allowances and CNSS declarations are on time." />
+              ) : (
+                <ul className="grid p-1.5">
+                  {deadlines.map((d) => (
+                    <li key={d.id}>
+                      <Link
+                        href={d.href}
+                        className="flex min-h-14 items-center gap-3 rounded-lg px-2.5 py-2 outline-none transition-colors duration-150 hover-fine:bg-hover focus-visible:ring-2 focus-visible:ring-brand/40"
+                      >
+                        {d.who ? (
+                          <EmployeeAvatar employee={d.who} />
+                        ) : (
+                          <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-brand-tint text-brand [&_svg]:size-4">
+                            <BanknoteIcon />
+                          </span>
+                        )}
+                        <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+                          <span className="t-14 truncate text-fg">{d.title}</span>
+                          <span className={d.overdue ? "t-12 text-pretty text-danger" : "t-12 text-pretty text-warning"}>{d.label}</span>
+                        </span>
+                        <span className="t-12 shrink-0 text-fg-2">{d.when}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+
             <Card>
               <CardHeader title="Who's away" description="Approved leave in the next two weeks" />
               {data.away.length === 0 ? (

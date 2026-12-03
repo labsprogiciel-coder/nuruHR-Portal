@@ -28,7 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { addMonths, formatLong, monthName } from "@/lib/dates";
+import { addMonths, diffDays, formatLong, monthName } from "@/lib/dates";
 import { plural } from "@/lib/leave";
 import { formatMoney } from "@/lib/money";
 import {
@@ -45,6 +45,8 @@ import {
   type Payslip,
 } from "@/lib/payroll";
 import { cnssDeclarationRows, downloadCsv, iutsDeclarationRows, printPayslip } from "@/lib/payroll-documents";
+import { LEAVE_ALLOWANCE_RULES } from "@/lib/leave-allowance";
+import { judgesPay, PAY_DEADLINE_RULES, payDateError, payDeadline, payStatus } from "@/lib/pay-deadlines";
 import {
   batchFileName,
   batchFileRows,
@@ -65,6 +67,7 @@ import { selectWorkspaceName, useAppStore } from "@/stores/app-store";
 import { Card, PageHeader, PageRoot, StatGrid, StatTile } from "@/components/pages/shared/page-chrome";
 import { familyHref } from "./family";
 import { PayoutLogo } from "./payout-logo";
+import { LeaveAllowancesCard, PayRegisterCard, payStatusNote, ToneNote } from "./pay-deadlines";
 import { EmployeeAvatar, useTeam } from "./shared";
 
 const pct = (n: number) => `${Math.round(n * 1000) / 10}%`;
@@ -91,7 +94,7 @@ function inputSummary(i: PayrollInput | undefined) {
 }
 
 export function PayrollPage() {
-  const { today, everyone, requests } = useTeam();
+  const { today, everyone, byId, requests } = useTeam();
   const company = useAppStore(selectWorkspaceName);
   const runs = useAppStore((s) => s.payrollRuns);
   const allInputs = useAppStore((s) => s.payrollInputs);
@@ -159,6 +162,10 @@ export function PayrollPage() {
   const batches = useMemo(() => payoutBatches(staff, lines), [staff, lines]);
   const downloadBatch = (b: PayoutBatch) => downloadCsv(batchFileName(b.method, current), batchFileRows(b, current, company));
   const step = (n: number) => setMonth(addMonths(current + "-01", n).slice(0, 7));
+  // Where the month's pay stands against the art. 218 deadline; months never run here only show the date
+  const deadline = judgesPay(current, run, today, staff.length > 0)
+    ? payStatusNote(payStatus(current, run, today))
+    : { tone: "neutral" as const, text: `Pay by ${formatLong(payDeadline(current))} · art. 218, to verify.` };
 
   const exportPayroll = () =>
     downloadCsv(`payroll-${current}.csv`, [
@@ -256,6 +263,8 @@ export function PayrollPage() {
           </span>
         </p>
 
+        <ToneNote tone={deadline.tone}>{deadline.text}</ToneNote>
+
         <StatGrid>
           <StatTile icon="per-year" label="Gross payroll" value={formatMoney(totals.gross, undefined, { compact: true })} hint={formatMoney(totals.gross)} />
           <StatTile
@@ -332,6 +341,11 @@ export function PayrollPage() {
             <Money value={totals.toPay} strong />
           </div>
         </Card>
+
+        <div className="grid items-start gap-4 md:gap-5 xl:grid-cols-2">
+          <LeaveAllowancesCard requests={requests} byId={byId} runs={runs} today={today} />
+          <PayRegisterCard runs={runs} requests={requests} people={everyone} />
+        </div>
       </div>
 
       <PayslipDialog
@@ -369,13 +383,14 @@ export function PayrollPage() {
       <PayDialog
         open={paying && status === "validated"}
         month={current}
+        today={today}
         batches={batches}
         missing={missingPayout(staff, lines)}
         total={totals.toPay}
         advance={totals.advance}
         onDownload={downloadBatch}
         onClose={() => setPaying(false)}
-        onPaid={() => markPaid(current, batches.map((b) => ({ method: b.method, employees: b.lines.length, total: b.total })))}
+        onPaid={(paidOn) => markPaid(current, batches.map((b) => ({ method: b.method, employees: b.lines.length, total: b.total })), paidOn)}
       />
     </PageRoot>
   );
@@ -389,6 +404,7 @@ export function PayrollPage() {
 function PayDialog({
   open,
   month,
+  today,
   batches,
   missing,
   total,
@@ -399,20 +415,29 @@ function PayDialog({
 }: {
   open: boolean;
   month: string;
+  today: string;
   batches: PayoutBatch[];
   missing: Employee[];
   total: number;
   advance: number;
   onDownload: (b: PayoutBatch) => void;
   onClose: () => void;
-  onPaid: () => void;
+  /** Records the month as paid on that day; false when the store refused it */
+  onPaid: (paidOn: string) => boolean;
 }) {
   const [downloaded, setDownloaded] = useState<Set<string>>(new Set());
+  const [paidOn, setPaidOn] = useState(today);
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) setDownloaded(new Set());
+    if (open) {
+      setDownloaded(new Set());
+      setPaidOn(today);
+    }
   }
+  const dateError = payDateError(month, paidOn, today);
+  const deadline = payDeadline(month);
+  const late = !dateError && paidOn > deadline ? diffDays(deadline, paidOn) : 0;
   const files = batches.filter((b) => isBatch(b.method));
   const pendingFiles = files.filter((b) => !downloaded.has(b.method)).length;
 
@@ -471,6 +496,20 @@ function PayDialog({
           Each file lists the number or account, the amount, the name and a reference. Providers use their own upload templates, so the column
           names may need adjusting; check the first upload against the provider&rsquo;s template.
         </p>
+        <Field
+          label="Paid on"
+          htmlFor="pay-date"
+          error={dateError}
+          hint={
+            late ? (
+              <span className="text-warning">That&rsquo;s {plural(late, "day", "days")} after the deadline, {formatLong(deadline)} (art. 218, to verify).</span>
+            ) : (
+              `Pay by ${formatLong(deadline)} (art. 218, to verify).`
+            )
+          }
+        >
+          <Input id="pay-date" type="date" min={`${month}-01`} max={today} className="w-fit" value={paidOn} onChange={(ev) => setPaidOn(ev.target.value)} />
+        </Field>
 
         <DialogFooter className="-mx-5 -mb-5 items-center bg-app px-5 py-3">
           {pendingFiles ? (
@@ -484,9 +523,9 @@ function PayDialog({
           <Button
             type="button"
             variant="brand"
+            disabled={!!dateError}
             onClick={() => {
-              onPaid();
-              onClose();
+              if (onPaid(paidOn)) onClose();
             }}
           >
             <BanknoteIcon /> Mark as paid
@@ -825,6 +864,31 @@ function RulesDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
             suspend the contract, so every calendar day counts, public holidays included, even where the request&rsquo;s own count leaves them out.
             Training or event and under-18 leave count as the request does (working or calendar days, public holidays left out). Each day takes off base salary ÷ {time.daysPerMonth}. Unpaid absence, sick leave and unpaid
             leave together never take off more than the month&rsquo;s base salary. Don&rsquo;t also enter these days as unpaid days.
+          </p>
+        </section>
+        <section className="grid gap-1.5">
+          <h3 className="t-14 text-fg">Pay deadline · art. 218, to verify</h3>
+          <p className="t-14 leading-[1.45] text-fg-2">
+            Monthly pay is made at the latest {PAY_DEADLINE_RULES.monthlyDays} days after the end of the month worked. The page warns{" "}
+            {PAY_DEADLINE_RULES.soonDays} days before the deadline. Record the day the salaries were actually paid when you mark a month as paid.
+          </p>
+        </section>
+        <section className="grid gap-1.5">
+          <h3 className="t-14 text-fg">Pay register · art. 221, to verify</h3>
+          <p className="t-14 leading-[1.45] text-fg-2">
+            Every payslip of a validated or paid month, and every leave allowance paid, is copied into the register. It is kept like accounting
+            records: 10 years after the last entry (art. 431 by analogy). Paid months can&rsquo;t be reopened and recorded payments can&rsquo;t
+            be removed.
+          </p>
+        </section>
+        <section className="grid gap-1.5">
+          <h3 className="t-14 text-fg">Leave allowance · art. 194 and 215, to verify</h3>
+          <p className="t-14 leading-[1.45] text-fg-2">
+            Paid before annual leave starts, for the whole leave. At least the monthly average of the salary and pay elements received over the{" "}
+            {LEAVE_ALLOWANCE_RULES.months} months before the leave. Elements that reimburse expenses don&rsquo;t count. Assumption, to confirm
+            with an accountant: the average uses closed payslips (base, allowances, overtime, bonuses), transport is treated as an expense
+            reimbursement and left out, the minimum is average ÷ {time.daysPerMonth} × calendar days of leave, and with no closed payslip the
+            current salary is used. Tracking only: payslips don&rsquo;t change.
           </p>
         </section>
         <section className="grid gap-1.5">
