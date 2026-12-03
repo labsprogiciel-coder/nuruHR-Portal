@@ -10,6 +10,12 @@ import { createSeed, STATE_VERSION, withSeedPayouts } from "@/lib/seed";
 import { advanceSchedule, canReopenMonth, canValidateMonth, lastRepaymentMonth, repaidBefore, type Payslip } from "@/lib/payroll";
 import { allRequests, freezeRuns, initialsOf, ME } from "@/lib/team";
 import { fixedTermCount, maternityExtension, nextFixedTermFrom } from "@/lib/labour-code";
+import { cnssDeclarationError, withAssumedDeclarations, type CnssDeclarationKind } from "@/lib/cnss-declarations";
+import { hasLeaveAllowance, leaveAllowanceError, withAssumedAllowances } from "@/lib/leave-allowance";
+import { payDateError } from "@/lib/pay-deadlines";
+
+/** A recorded leave allowance is in the pay register (art. 221): its request is final. */
+const ALLOWANCE_LOCKED = "Its leave allowance is recorded in the pay register.";
 import type {
   Asset,
   AppNotification,
@@ -100,8 +106,20 @@ type Actions = {
   removeAdvance: (id: string) => void;
   /** Back to draft, before it's paid. */
   reopenPayroll: (month: string) => void;
-  /** Record salaries as paid; the signed-in employee gets their payslip in Documents. */
-  markPayrollPaid: (month: string, payments?: PayrollRun["payments"]) => void;
+  /**
+   * Record salaries as paid on `paidOn` (YYYY-MM-DD, today by default: not in the future, not
+   * before the month's first day); the signed-in employee gets their payslip in Documents. A paid
+   * month is final. Returns false, changing nothing, when refused.
+   */
+  markPayrollPaid: (month: string, payments?: PayrollRun["payments"], paidOn?: string) => boolean;
+  /**
+   * HR: record the leave allowance paid for an approved annual leave (art. 194). The amount is zero
+   * or more and the day not in the future; once recorded it is final (pay register, art. 221).
+   * Returns false, changing nothing, when refused.
+   */
+  recordLeaveAllowance: (requestId: string, paidOn: string, amount: number) => boolean;
+  /** HR: the day a hire or a departure was declared to the CNSS (art. 432). Returns false when refused. */
+  markCnssDeclared: (employeeId: string, kind: CnssDeclarationKind, date: string) => boolean;
   // equipment
   addAsset: (asset: Omit<Asset, "id" | "status" | "assignedOn" | "employeeId" | "issue">) => void;
   /** Hand an asset to someone, or return it to stock (null). */
@@ -241,25 +259,38 @@ const withFirstFixedTerm = (team: Employee[]) =>
     e.contract !== "CDD" || e.fixedTerms ? e : { ...e, fixedTerms: [{ id: `ft-${e.id}-1`, kind: "contract" as const, from: e.startDate, to: e.contractEnd }] },
   );
 
-/** Fills in what v8 and later added to saved data (see `migrate` below). Exported for tests. */
-export function migrateSaved(next: Partial<AppState>, version: number): AppState {
+/**
+ * Fills in what v8 and later added to saved data (see `migrate` below). `today` is the migration
+ * date, for v16. Exported for tests.
+ */
+export function migrateSaved(next: Partial<AppState>, version: number, today = toKey(new Date())): AppState {
   const payouts = version < 10 ? withSeedPayouts(next.team ?? []) : (next.team ?? []);
-  const saved = version < 14 ? withFirstFixedTerm(payouts) : payouts;
+  const fixedTerms = version < 14 ? withFirstFixedTerm(payouts) : payouts;
+  // v16: hires and departures already on file are assumed declared to the CNSS on the day itself
+  const saved = version < 16 ? withAssumedDeclarations(fixedTerms) : fixedTerms;
   const dependents = next.dependents ?? placeholderDependents(saved, new Date().toISOString());
   const team = withDerivedCounts(saved, dependents);
+  // Months already closed keep their frozen payslips; only months saved without any get them
+  const payrollRuns = freezeRuns(
+    next.payrollRuns ?? {},
+    team,
+    allRequests({ requests: next.requests ?? [], teamRequests: next.teamRequests ?? [] }),
+    next.holidays ?? [],
+  );
+  // v16: annual leave that started before today is assumed to have had its allowance paid the day
+  // before, at the minimum, so old data doesn't show as late. Paid months keep their paidAt.
+  const byId = new Map(team.map((e) => [e.id, e]));
+  const requests = next.requests ?? [];
+  const teamRequests = next.teamRequests ?? [];
   return {
     ...next,
     team,
     dependents,
     payrollInputs: next.payrollInputs ?? {},
     advances: next.advances ?? [],
-    // Months already closed keep their frozen payslips; only months saved without any get them
-    payrollRuns: freezeRuns(
-      next.payrollRuns ?? {},
-      team,
-      allRequests({ requests: next.requests ?? [], teamRequests: next.teamRequests ?? [] }),
-      next.holidays ?? [],
-    ),
+    payrollRuns,
+    ...(version < 16 && next.requests ? { requests: withAssumedAllowances(requests, () => byId.get(ME), payrollRuns, today) } : {}),
+    ...(version < 16 && next.teamRequests ? { teamRequests: withAssumedAllowances(teamRequests, (r) => byId.get(r.employeeId), payrollRuns, today) } : {}),
   } as AppState;
 }
 
@@ -529,6 +560,10 @@ export const useAppStore = create<AppStore>()(
       setRequestStatus: (id, status, reason) => {
         const req = get().requests.find((r) => r.id === id);
         if (!req) return;
+        if (req.allowancePaidOn && status !== req.status) {
+          toast.error("This leave can't be changed", { description: ALLOWANCE_LOCKED });
+          return;
+        }
         const declineReason = status === "declined" ? reason?.trim() || undefined : undefined;
         set((s) => {
           const keep = status === "approved" || status === "pending";
@@ -558,6 +593,10 @@ export const useAppStore = create<AppStore>()(
         const s0 = get();
         const req = s0.requests.find((r) => r.id === id);
         if (!req) return;
+        if (req.allowancePaidOn) {
+          toast.error("This leave can't be deleted", { description: ALLOWANCE_LOCKED });
+          return;
+        }
         const events = s0.events.filter((e) => e.requestId === id);
         set((s) => ({
           requests: s.requests.filter((r) => r.id !== id),
@@ -575,7 +614,7 @@ export const useAppStore = create<AppStore>()(
       reviewRequest: (id, status, reason) => {
         if (get().requests.some((r) => r.id === id)) return get().setRequestStatus(id, status, reason);
         const req = get().teamRequests.find((r) => r.id === id);
-        if (!req) return;
+        if (!req || (req.allowancePaidOn && status !== req.status)) return;
         const declineReason = status === "declined" ? reason?.trim() || undefined : undefined;
         set((s) => ({ teamRequests: s.teamRequests.map((r) => (r.id === id ? { ...r, status, declineReason } : r)) }));
         const name = get().team.find((e) => e.id === req.employeeId)?.name ?? "Request";
@@ -694,13 +733,22 @@ export const useAppStore = create<AppStore>()(
           return { payrollRuns: runs };
         });
       },
-      markPayrollPaid: (month, payments) => {
+      markPayrollPaid: (month, payments, paidOn) => {
         const run = get().payrollRuns[month];
-        if (!run) return;
-        const label = `${monthName(month + "-01")} ${month.slice(0, 4)}`;
+        // Only a validated month is paid, once: a paid month is part of the pay register (art. 221)
+        if (!run || run.status !== "validated") return false;
         const now = new Date().toISOString();
+        const on = paidOn ?? toKey(new Date());
+        const error = payDateError(month, on, toKey(new Date()));
+        if (error) {
+          toast.error("Check the payment date", { description: error });
+          return false;
+        }
+        const label = `${monthName(month + "-01")} ${month.slice(0, 4)}`;
+        // The day chosen, at the time it was recorded, so paidAt.slice(0, 10) reads back that day
+        const paidAt = `${on}${now.slice(10)}`;
         set((s) => ({
-          payrollRuns: { ...s.payrollRuns, [month]: { ...run, status: "paid", paidAt: now, payments } },
+          payrollRuns: { ...s.payrollRuns, [month]: { ...run, status: "paid", paidAt, payments } },
           documents: [
             { id: uid("doc"), name: `Payslip – ${label}.pdf`, category: "Payslip", size: 120_000, uploadedAt: now },
             ...s.documents,
@@ -708,6 +756,42 @@ export const useAppStore = create<AppStore>()(
         }));
         toast.success("Salaries marked as paid", { description: `${label} payslips are ready; yours is in Documents` });
         get().notify({ title: `Your ${label} payslip is ready`, body: "Find it in Documents.", href: "/documents" });
+        return true;
+      },
+      recordLeaveAllowance: (requestId, paidOn, amount) => {
+        const s = get();
+        const own = s.requests.find((r) => r.id === requestId);
+        const req = own ?? s.teamRequests.find((r) => r.id === requestId);
+        // Approved annual leave only, and a payment already recorded is final
+        if (!req || !hasLeaveAllowance(req) || req.allowancePaidOn) return false;
+        const error = leaveAllowanceError(paidOn, amount, toKey(new Date()));
+        if (error) {
+          toast.error("Check the payment", { description: error });
+          return false;
+        }
+        const patch = { allowancePaidOn: paidOn, allowanceAmount: Math.round(amount) };
+        if (own) set((st) => ({ requests: st.requests.map((r) => (r.id === requestId ? { ...r, ...patch } : r)) }));
+        else set((st) => ({ teamRequests: st.teamRequests.map((r) => (r.id === requestId ? { ...r, ...patch } : r)) }));
+        const name = own ? s.profile.name : (s.team.find((e) => e.id === (req as { employeeId?: string }).employeeId)?.name ?? "");
+        toast.success("Leave allowance recorded", { description: `${name} · ${whenLabel(req.from, req.to)} · paid ${formatShort(paidOn)}` });
+        return true;
+      },
+      markCnssDeclared: (employeeId, kind, date) => {
+        const s = get();
+        const e = s.team.find((x) => x.id === employeeId);
+        if (!e) return false;
+        // The signed-in user's start date lives in their profile
+        const startDate = employeeId === ME ? s.profile.startDate : e.startDate;
+        const error = cnssDeclarationError({ startDate, departure: e.departure }, kind, date, toKey(new Date()));
+        if (error) {
+          toast.error("Check the declaration date", { description: error });
+          return false;
+        }
+        const cnssDeclarations = { ...e.cnssDeclarations, [kind]: date };
+        set((st) => ({ team: st.team.map((x) => (x.id === employeeId ? { ...x, cnssDeclarations } : x)) }));
+        const name = employeeId === ME ? s.profile.name : e.name;
+        toast.success(kind === "hire" ? "Hire declared to the CNSS" : "Departure declared to the CNSS", { description: `${name} · ${formatShort(date)}` });
+        return true;
       },
       addAsset: (a) => {
         set((s) => ({ assets: [...s.assets, { ...a, id: uid("as"), employeeId: null, status: "in-stock" }] }));
@@ -814,7 +898,9 @@ export const useAppStore = create<AppStore>()(
       cancelDeparture: (id) => {
         const e = get().team.find((x) => x.id === id);
         if (!e?.departure) return;
-        set((s) => ({ team: s.team.map((x) => (x.id === id ? { ...x, departure: undefined } : x)) }));
+        // A departure declaration goes with the departure it was for
+        const cnssDeclarations = e.cnssDeclarations ? { hire: e.cnssDeclarations.hire } : undefined;
+        set((s) => ({ team: s.team.map((x) => (x.id === id ? { ...x, departure: undefined, ...(cnssDeclarations ? { cnssDeclarations } : {}) } : x)) }));
         toast("Departure cancelled", { description: `${e.name} is back on the team` });
       },
       addDependent: (input) => {
@@ -1024,6 +1110,11 @@ export const useAppStore = create<AppStore>()(
       // doctor's certificate, extension weeks and birth date on maternity requests, and a
       // breastfeeding arrangement on employees. Saved requests get none of them (the start window
       // is only checked once a due date is set), and nothing else changes.
+      // v16 adds pay deadlines (art. 218), the pay register (art. 221), leave allowances (art. 194)
+      // and CNSS declarations (art. 432). Saved employees are assumed declared on their start date
+      // (and last day, when they left); approved annual leave that started before the migration
+      // date is assumed to have had its allowance paid the day before, at the minimum. Paid months
+      // keep their paidAt. Nothing else changes.
       migrate: (persisted, version) => {
         const next: Partial<AppState> = migrateBefore8(persisted as AppState, version);
         return migrateSaved(next, version);

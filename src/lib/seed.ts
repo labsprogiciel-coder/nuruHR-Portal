@@ -1,5 +1,7 @@
+import { withAssumedDeclarations } from "./cnss-declarations";
 import { withDerivedCounts } from "./family";
-import { allRequests, freezeRuns } from "./team";
+import { withAssumedAllowances } from "./leave-allowance";
+import { allRequests, freezeRuns, ME } from "./team";
 import type { AppState, Asset, Dependent, Employee, FixedTermContract, TeamRequest } from "./types";
 
 /** The calendar opens on the week shown in the design, with Tue Nov 10 selected. */
@@ -8,7 +10,13 @@ export const DESIGN_DATE = "2026-11-10";
 /** Used only for server rendering; the browser swaps in the real date on hydration. */
 export const SERVER_TODAY = "2026-10-26";
 
-export const STATE_VERSION = 15;
+export const STATE_VERSION = 16;
+
+/**
+ * The demo's leave allowances (art. 194) are recorded as paid for annual leave that started
+ * before this day, like the v16 migration does for saved data. Leave from here on shows what is due.
+ */
+export const SEED_ALLOWANCES_UNTIL = "2026-12-01";
 
 const h = (hours: number, minutes = 0) => hours * 60 + minutes;
 
@@ -24,6 +32,7 @@ export const SEED_PAYOUTS: Record<string, NonNullable<Employee["payout"]>> = {
   "emp-salimata": { method: "pi-spi", account: "+226 65 30 77 42" },
   "emp-ousmane": { method: "orange-money", account: "+226 07 55 21 40" },
   "emp-rasmata": { method: "orange-money", account: "+226 54 18 96 03" },
+  "emp-awa": { method: "orange-money", account: "+226 57 42 81 09" },
 };
 
 /** Adds the demo payout details to employees that have none on file. */
@@ -32,9 +41,19 @@ export const withSeedPayouts = (team: Employee[]) => team.map((e) => (e.payout |
 export function createSeed(): AppState {
   const seed = seedData();
   // Each employee's dependent count comes from the family register.
-  const team = withDerivedCounts(withSeedPayouts(seed.team), seed.dependents);
+  // Everyone's hire is declared to the CNSS (art. 432) except Awa, who has just started.
+  const team = withAssumedDeclarations(withDerivedCounts(withSeedPayouts(seed.team), seed.dependents));
   // September and October are closed: their payslips are frozen like any validated month.
-  return { ...seed, team, payrollRuns: freezeRuns(seed.payrollRuns, team, allRequests(seed), seed.holidays) };
+  const payrollRuns = freezeRuns(seed.payrollRuns, team, allRequests(seed), seed.holidays);
+  // Leave allowances for annual leave already taken are recorded as paid, at the minimum
+  const byId = new Map(team.map((e) => [e.id, e]));
+  return {
+    ...seed,
+    team,
+    payrollRuns,
+    requests: withAssumedAllowances(seed.requests, () => byId.get(ME), payrollRuns, SEED_ALLOWANCES_UNTIL),
+    teamRequests: withAssumedAllowances(seed.teamRequests, (r) => byId.get(r.employeeId), payrollRuns, SEED_ALLOWANCES_UNTIL),
+  };
 }
 
 function seedData(): AppState {
@@ -447,6 +466,8 @@ function seedData(): AppState {
     // (exempt under art. 60, so not counted), then signed a CDD and one renewal: 2 of 3 contracts,
     // 1 of 2 renewals. His contract end (Dec 31) is the renewal's last day, unchanged. He isn't a
     // national: the inspectorate's visa came a week before he started (art. 63–65).
+    // Awa joined on Nov 26 and her hire isn't declared to the CNSS yet: it is due within 8 days
+    // (art. 432), by Dec 4. Everyone else's was declared on their start date (see createSeed).
     team: [
       emp("emp-me", "Aminata Ouédraogo", "Product Designer", "Design", "Issouf Sawadogo", "Ouagadougou", "2023-09-01", "CDI", 850_000, { category: "staff", sex: "female", birthDate: "1994-03-12", carryoverDays: 4, allowances: { housing: 100_000, transport: 25_000 } }),
       emp("emp-mariam", "Mariam Traoré", "Managing Director", "Management", "—", "Ouagadougou", "2015-01-05", "CDI", 2_100_000, { category: "supervisor", sex: "female", birthDate: "1977-08-24", executive: true, allowances: { housing: 250_000, transport: 50_000, function: 150_000 } }),
@@ -464,6 +485,7 @@ function seedData(): AppState {
       }),
       emp("emp-rasmata", "Rasmata Ilboudo", "Customer Support Agent", "Operations", "Salimata Zongo", "Ouagadougou", "2026-09-01", "CDI", 380_000, { category: "staff", sex: "female", birthDate: "2004-11-02", trialEnd: "2026-10-31", trialRenewedOn: "2026-09-28", allowances: { transport: 20_000 } }),
       emp("emp-yacouba", "Yacouba Ouattara", "Data Intern", "Engineering", "Boukary Compaoré", "Ouagadougou", "2026-07-01", "Intern", 150_000, { category: "staff", sex: "male", birthDate: "2005-02-18", contractEnd: "2026-12-20" }),
+      emp("emp-awa", "Awa Sanou", "Customer Support Agent", "Operations", "Salimata Zongo", "Ouagadougou", "2026-11-26", "CDI", 350_000, { category: "staff", sex: "female", allowances: { transport: 20_000 }, cnssDeclarations: {} }),
     ],
     teamRequests: [
       teamReq("tr-1", "emp-issouf", "approved", "Annual leave", "2026-10-26", "2026-11-06", 10, "Family trip to Bobo-Dioulasso · Oct 31 and Nov 1 are holidays", "2026-10-02"),
@@ -491,10 +513,13 @@ function seedData(): AppState {
       teamReq("tr-13", "emp-salimata", "pending", "Child care", "2027-06-01", "2027-11-30", 179, "To look after the baby after maternity leave", "2026-11-20"),
       // Art. 109 point 15: 61 days off, so 5 fewer days of paid leave this year and seniority pushed back
       teamReq("tr-14", "emp-issouf", "approved", "Spouse care", "2026-03-02", "2026-05-01", 57, "Wife’s surgery and recovery", "2026-02-20"),
+      // Starts Dec 7: its leave allowance (art. 194) is due by Dec 6 and not paid yet
+      teamReq("tr-15", "emp-boukary", "approved", "Annual leave", "2026-12-07", "2026-12-10", 4, "Visiting family in Fada N’Gourma", "2026-11-16"),
     ],
     payrollRuns: {
       "2026-09": { month: "2026-09", status: "paid", validatedAt: "2026-09-25T09:00:00.000Z", paidAt: "2026-09-30T09:00:00.000Z" },
-      "2026-10": { month: "2026-10", status: "paid", validatedAt: "2026-10-26T09:00:00.000Z", paidAt: "2026-10-30T09:00:00.000Z" },
+      // October was paid on Nov 10, two days after the art. 218 deadline (Nov 8); November isn't paid yet
+      "2026-10": { month: "2026-10", status: "paid", validatedAt: "2026-10-26T09:00:00.000Z", paidAt: "2026-11-10T09:00:00.000Z" },
     },
     // November's variable pay, entered before validating; and salary advances being repaid.
     payrollInputs: {

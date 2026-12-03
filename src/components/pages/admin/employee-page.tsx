@@ -55,6 +55,7 @@ import { Card, CardHeader, EmptyState, PageHeader, PageRoot, StatGrid, StatTile 
 import { AddLeaveDialog } from "./add-leave-dialog";
 import { AdvancesCard } from "./advances-card";
 import { BreastfeedingCard } from "./breastfeeding-card";
+import { CnssDeclarationsCard } from "./cnss-declarations-card";
 import { AssetActions } from "./assets-page";
 import { DepartureDialog, printWorkCertificate } from "./departure-dialog";
 import { EmployeeDialog, sexLabel } from "./employee-dialog";
@@ -312,6 +313,7 @@ export function EmployeePage({ id }: { id: string }) {
                 ]}
               />
             </Card>
+            <CnssDeclarationsCard employee={e} today={today} />
             {breastfeeding ? <BreastfeedingCard employee={e} until={breastfeeding.until} canEdit={!left} /> : null}
           </TabsContent>
 

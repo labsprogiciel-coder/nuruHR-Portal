@@ -1,12 +1,24 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { dependentChildCount } from "@/lib/labour-code";
+import { leaveAllowanceMinimum } from "@/lib/leave-allowance";
+import { registerEntries } from "@/lib/pay-register";
 import { computePayslip } from "@/lib/payroll";
 import { createSeed, STATE_VERSION } from "@/lib/seed";
-import { employeeLeaveStats, employees, ME } from "@/lib/team";
+import { allRequests, employeeLeaveStats, employees, ME } from "@/lib/team";
 import type { AppState } from "@/lib/types";
 import { migrateSaved, redo, undo, useAppStore } from "./app-store";
 
 const ev = () => useAppStore.getState().events.find((e) => e.id === "ev-2")!;
+
+// "Today" is fixed so the date checks (nothing in the future) and the v16 migration, which reads the
+// date, give the same results whenever the tests run. Only Date is faked; timers run as usual.
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 3, 10, 0, 0));
+});
+afterAll(() => {
+  vi.useRealTimers();
+});
 
 describe("undo / redo", () => {
   it("steps back and forward through data changes", () => {
@@ -194,10 +206,11 @@ describe("family register", () => {
     const migrate = useAppStore.persist.getOptions().migrate!;
     const migrated = migrate(structuredClone(saved), 11) as AppState;
     expect(migrated.version).toBe(STATE_VERSION);
-    // v13 (trial rules), v14 (fixed-term histories) and v15 (maternity rules) came after this
-    // test; the v11 → current path must still hold. The seed's CDD already has its history, so v14
-    // adds nothing here, and v15 adds nothing to saved data.
-    expect(STATE_VERSION).toBe(15);
+    // v13 (trial rules), v14 (fixed-term histories), v15 (maternity rules) and v16 (pay deadlines,
+    // leave allowances, CNSS declarations) came after this test; the v11 → current path must still
+    // hold. The seed's CDD already has its history, so v14 adds nothing here, v15 adds nothing to
+    // saved data, and the seed's files already carry v16's declarations.
+    expect(STATE_VERSION).toBe(16);
     expect(migrated.team.every((e) => e.sex === undefined && e.birthDate === undefined)).toBe(true);
     expect(migrated.team).toEqual(saved.team);
     expect(migrated.dependents).toEqual(saved.dependents);
@@ -442,5 +455,133 @@ describe("maternity (art. 169–172)", () => {
     expect(annual.type).toBe("Annual leave");
     expect(annual.dueDate).toBeUndefined();
     expect(annual.extensionWeeks).toBeUndefined();
+  });
+});
+
+describe("pay deadlines, leave allowances and CNSS declarations (art. 218, 194, 432)", () => {
+  const state = () => useAppStore.getState();
+
+  it("records the day salaries were paid, within the month and up to today, once", () => {
+    useAppStore.setState(createSeed());
+    expect(state().markPayrollPaid("2026-11", [])).toBe(false); // not validated yet
+    state().validatePayroll("2026-11", {});
+    expect(state().markPayrollPaid("2026-11", [], "2026-12-04")).toBe(false); // in the future
+    expect(state().markPayrollPaid("2026-11", [], "2026-10-31")).toBe(false); // before the month
+    expect(state().payrollRuns["2026-11"].status).toBe("validated");
+    expect(state().markPayrollPaid("2026-11", [], "2026-12-02")).toBe(true);
+    const run = state().payrollRuns["2026-11"];
+    expect(run).toMatchObject({ status: "paid" });
+    expect(run.paidAt!.slice(0, 10)).toBe("2026-12-02");
+    expect(Number.isNaN(Date.parse(run.paidAt!))).toBe(false);
+    // Paid is final: not paid again, not reopened
+    expect(state().markPayrollPaid("2026-11", [], "2026-12-03")).toBe(false);
+    expect(state().payrollRuns["2026-11"].paidAt).toBe(run.paidAt);
+    state().reopenPayroll("2026-11");
+    expect(state().payrollRuns["2026-11"]).toBe(run);
+    // Today by default
+    useAppStore.setState(createSeed());
+    state().validatePayroll("2026-11", {});
+    expect(state().markPayrollPaid("2026-11")).toBe(true);
+    expect(state().payrollRuns["2026-11"].paidAt!.slice(0, 10)).toBe("2026-12-03");
+  });
+
+  it("records a leave allowance once, for approved annual leave, with undo", () => {
+    useAppStore.setState(createSeed());
+    const tr15 = () => state().teamRequests.find((r) => r.id === "tr-15")!;
+    expect(state().recordLeaveAllowance("tr-15", "2026-12-03", -1)).toBe(false);
+    expect(state().recordLeaveAllowance("tr-15", "2026-12-04", 10_000)).toBe(false);
+    expect(tr15().allowancePaidOn).toBeUndefined();
+    // Below the minimum is allowed (the page warns), zero included
+    expect(state().recordLeaveAllowance("tr-15", "2026-12-02", 10_000.4)).toBe(true);
+    expect(tr15()).toMatchObject({ allowancePaidOn: "2026-12-02", allowanceAmount: 10_000 });
+    // Final once recorded
+    expect(state().recordLeaveAllowance("tr-15", "2026-12-03", 99_000)).toBe(false);
+    expect(tr15().allowanceAmount).toBe(10_000);
+    expect(undo()).toBe("Leave request");
+    expect(tr15().allowancePaidOn).toBeUndefined();
+    // Not for other leave, pending leave or unknown ids
+    expect(state().recordLeaveAllowance("tr-2", "2026-12-02", 0)).toBe(false);
+    expect(state().recordLeaveAllowance("tr-3", "2026-12-02", 0)).toBe(false);
+    expect(state().recordLeaveAllowance("nope", "2026-12-02", 0)).toBe(false);
+    // The signed-in user's own leave
+    expect(state().recordLeaveAllowance("rq-8", "2026-12-01", 0)).toBe(true);
+    expect(state().requests.find((r) => r.id === "rq-8")).toMatchObject({ allowancePaidOn: "2026-12-01", allowanceAmount: 0 });
+  });
+
+  it("never cancels or deletes a leave whose allowance is in the pay register", () => {
+    useAppStore.setState(createSeed());
+    const inRegister = () =>
+      registerEntries(state().payrollRuns, allRequests(state()), state().team).some((e) => e.id === "allowance:rq-8");
+    expect(state().recordLeaveAllowance("rq-8", "2026-12-01", 50_000)).toBe(true);
+    expect(inRegister()).toBe(true);
+    state().setRequestStatus("rq-8", "cancelled");
+    expect(state().requests.find((r) => r.id === "rq-8")!.status).toBe("approved");
+    state().deleteRequest("rq-8");
+    expect(state().requests.some((r) => r.id === "rq-8")).toBe(true);
+    expect(inRegister()).toBe(true);
+  });
+
+  it("marks a hire and a departure declared to the CNSS, within the dates allowed", () => {
+    useAppStore.setState(createSeed());
+    const awa = () => state().team.find((e) => e.id === "emp-awa")!;
+    expect(awa().cnssDeclarations?.hire).toBeUndefined();
+    expect(state().markCnssDeclared("emp-awa", "hire", "2026-12-04")).toBe(false);
+    expect(state().markCnssDeclared("emp-awa", "hire", "2026-10-26")).toBe(false);
+    expect(state().markCnssDeclared("emp-awa", "departure", "2026-12-01")).toBe(false);
+    expect(state().markCnssDeclared("nobody", "hire", "2026-12-01")).toBe(false);
+    expect(state().markCnssDeclared("emp-awa", "hire", "2026-12-01")).toBe(true);
+    expect(awa().cnssDeclarations).toEqual({ hire: "2026-12-01" });
+    expect(undo()).toBe("Employees");
+    expect(awa().cnssDeclarations).toEqual({});
+    // A departure, declared; cancelling the departure drops its declaration
+    state().recordDeparture("emp-yacouba", { date: "2026-11-30", reason: "End of contract" }, false);
+    expect(state().markCnssDeclared("emp-yacouba", "departure", "2026-12-02")).toBe(true);
+    const hire = state().team.find((e) => e.id === "emp-yacouba")!.cnssDeclarations!.hire;
+    expect(state().team.find((e) => e.id === "emp-yacouba")!.cnssDeclarations).toEqual({ hire, departure: "2026-12-02" });
+    state().cancelDeparture("emp-yacouba");
+    expect(state().team.find((e) => e.id === "emp-yacouba")!.cnssDeclarations).toEqual({ hire });
+  });
+
+  it("loads a v15 save: declarations and past leave allowances assumed done, paid months unchanged", () => {
+    const seed = createSeed();
+    // A v15 save: no declarations, no allowances
+    const strip = <R extends object>(r: R) => {
+      const copy = { ...r } as R & { allowancePaidOn?: string; allowanceAmount?: number };
+      delete copy.allowancePaidOn;
+      delete copy.allowanceAmount;
+      return copy;
+    };
+    const saved = {
+      ...seed,
+      version: 15,
+      team: seed.team.map((e) => {
+        const copy = { ...e };
+        delete copy.cnssDeclarations;
+        return e.id === "emp-yacouba" ? { ...copy, departure: { date: "2026-11-30", reason: "End of contract" as const, recordedAt: "" } } : copy;
+      }),
+      requests: seed.requests.map(strip),
+      teamRequests: seed.teamRequests.map(strip),
+    };
+    const migrated = migrateSaved(structuredClone(saved), 15, "2026-12-03");
+    // Everyone declared on their start date, and on their last day when they left
+    for (const e of migrated.team) expect(e.cnssDeclarations?.hire).toBe(e.startDate);
+    expect(migrated.team.find((e) => e.id === "emp-yacouba")!.cnssDeclarations).toEqual({ hire: "2026-07-01", departure: "2026-11-30" });
+    expect(migrated.team.find((e) => e.id === "emp-me")!.cnssDeclarations).toEqual({ hire: "2023-09-01" });
+    // Annual leave that started before the migration: paid the day before, at the minimum
+    const issouf = migrated.teamRequests.find((r) => r.id === "tr-1")!;
+    const issoufFile = migrated.team.find((e) => e.id === "emp-issouf")!;
+    expect(issouf).toMatchObject({ allowancePaidOn: "2026-10-25", allowanceAmount: leaveAllowanceMinimum(issoufFile, migrated.payrollRuns, issouf).minimum });
+    expect(migrated.requests.find((r) => r.id === "rq-5")).toMatchObject({ allowancePaidOn: "2026-11-08" });
+    // Leave to come, and other types, are left alone
+    for (const id of ["tr-15", "tr-6"]) expect(migrated.teamRequests.find((r) => r.id === id)!.allowancePaidOn).toBeUndefined();
+    expect(migrated.requests.find((r) => r.id === "rq-8")!.allowancePaidOn).toBeUndefined();
+    expect(migrated.teamRequests.find((r) => r.id === "tr-2")).toEqual(saved.teamRequests.find((r) => r.id === "tr-2"));
+    // Paid months keep their paidAt and payslips
+    expect(migrated.payrollRuns).toEqual(saved.payrollRuns);
+    expect(migrated.payrollRuns["2026-10"].paidAt).toBe("2026-11-10T09:00:00.000Z");
+    // A v16 save is left alone
+    const current = migrateSaved(structuredClone({ ...saved, version: 16 }), 16, "2026-12-03");
+    expect(current.team.every((e) => e.cnssDeclarations === undefined)).toBe(true);
+    expect(current.teamRequests).toEqual(saved.teamRequests);
   });
 });
