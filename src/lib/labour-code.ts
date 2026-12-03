@@ -501,3 +501,57 @@ export function nextFixedTermFrom(entries: Pick<FixedTermContract, "from" | "to"
   const after = addDays(last.to ?? last.from, 1);
   return after > today ? after : today;
 }
+
+/**
+ * Sick pay (art. 109 point 3, art. 113). An absence for a non-work illness or accident certified
+ * by a doctor suspends the contract for up to a year; during it the employer pays the salary for
+ * a time that depends on seniority in the company. A "month" here is 30 calendar days, like the
+ * payroll's day rate (ASSUMPTION, to confirm with an accountant).
+ */
+export const SICK_PAY_DAYS_PER_MONTH = 30;
+
+export type SickPayTier = {
+  /** 1 to 5, in the order of art. 113 */
+  tier: number;
+  /** Completed years of service covered, inclusive; `maxYears` null for the last tier */
+  minYears: number;
+  maxYears: number | null;
+  /** Months on full salary, then months on half salary */
+  fullMonths: number;
+  halfMonths: number;
+};
+
+/**
+ * Art. 113: "moins d'un an": 1 month full, 1 half; "de un à cinq ans": 1 full, 3 half; "de six à
+ * dix ans": 3 full, 3 half; "de onze à quinze ans": 4 full, 4 half; "plus de quinze ans": 5 full,
+ * 5 half. Read in completed years: 0, 1–5, 6–10, 11–15, 16 and more.
+ */
+export const SICK_PAY_TIERS: readonly SickPayTier[] = [
+  { tier: 1, minYears: 0, maxYears: 0, fullMonths: 1, halfMonths: 1 },
+  { tier: 2, minYears: 1, maxYears: 5, fullMonths: 1, halfMonths: 3 },
+  { tier: 3, minYears: 6, maxYears: 10, fullMonths: 3, halfMonths: 3 },
+  { tier: 4, minYears: 11, maxYears: 15, fullMonths: 4, halfMonths: 4 },
+  { tier: 5, minYears: 16, maxYears: null, fullMonths: 5, halfMonths: 5 },
+];
+
+/**
+ * The art. 113 tier for someone on the first day of a sick absence, by completed years of service
+ * (see yearsOfService). ASSUMPTION (to confirm with an accountant): with no start date on file,
+ * the first tier ("less than a year"), the least generous reading.
+ */
+export function sickPayTier(startDate: string | undefined, firstDay: string): SickPayTier {
+  const years = startDate ? yearsOfService(startDate, firstDay) : 0;
+  return [...SICK_PAY_TIERS].reverse().find((t) => years >= t.minYears) ?? SICK_PAY_TIERS[0];
+}
+
+/** Calendar days on full pay, and on half pay after them, for a tier. */
+export function sickPayQuota(t: SickPayTier): { full: number; half: number } {
+  return { full: t.fullMonths * SICK_PAY_DAYS_PER_MONTH, half: t.halfMonths * SICK_PAY_DAYS_PER_MONTH };
+}
+
+/** "1–5 years of service: 1 month full pay + 3 months half pay" */
+export function sickPayTierLabel(t: SickPayTier): string {
+  const years = t.maxYears === null ? `More than ${t.minYears - 1} years` : t.maxYears === 0 ? "Less than 1 year" : `${t.minYears}–${t.maxYears} years`;
+  const months = (n: number) => `${n} ${n === 1 ? "month" : "months"}`;
+  return `${years} of service: ${months(t.fullMonths)} full pay + ${months(t.halfMonths)} half pay`;
+}

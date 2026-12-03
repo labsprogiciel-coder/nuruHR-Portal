@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
+  AlertTriangleIcon,
   ArrowLeftIcon,
   CalendarX2Icon,
   DoorOpenIcon,
@@ -39,12 +40,13 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatLong, monthName } from "@/lib/dates";
 import { ageLabel } from "@/lib/family";
-import { breastfeedingPeriod, seniorityBonusDays, visaRenewalDue, yearsOfService } from "@/lib/labour-code";
+import { breastfeedingPeriod, seniorityBonusDays, sickPayTierLabel, visaRenewalDue, yearsOfService } from "@/lib/labour-code";
 import { entitlementBonuses, formatDays, plural } from "@/lib/leave";
 import { formatMoney } from "@/lib/money";
 import { ALLOWANCES, computePayslip, normalizeSlip } from "@/lib/payroll";
 import { printPayslip } from "@/lib/payroll-documents";
 import { isBatch, payoutAccount } from "@/lib/payouts";
+import { requestsOf, sickYear, type SickYear } from "@/lib/sick-pay";
 import { inDays, ME, trialStatus } from "@/lib/team";
 import type { Asset, Employee } from "@/lib/types";
 import { selectWorkspaceName, useAppStore } from "@/stores/app-store";
@@ -124,6 +126,7 @@ export function EmployeePage({ id }: { id: string }) {
   const runs = useAppStore((s) => s.payrollRuns);
   const e = byId.get(id);
   const s = stats.get(id);
+  const sick = useMemo(() => (e ? sickYear(requestsOf(requests, id), e.startDate, today) : null), [requests, id, e, today]);
   const history = useMemo(
     () =>
       requests
@@ -475,6 +478,7 @@ export function EmployeePage({ id }: { id: string }) {
               <StatTile icon="upcoming" label="Taken and booked" value={formatDays(s.taken + s.upcoming)} hint={`${formatDays(s.upcoming)} still ahead`} />
               <StatTile icon="pending" label="Pending" value={pending} hint={pending ? `${plural(s.pendingDays, "day", "days")} held` : "Nothing to review"} />
             </StatGrid>
+            {sick ? <SickPayCard sick={sick} startDate={e.startDate} /> : null}
             <Card>
               <CardHeader
                 actions={
@@ -530,5 +534,27 @@ export function EmployeePage({ id }: { id: string }) {
         <DepartureDialog open={leaving} employee={e} leaveLeft={s.available} assets={assets} leave={history} today={today} onClose={() => setLeaving(false)} />
       ) : null}
     </PageRoot>
+  );
+}
+
+/** Where someone stands this year for sick pay (art. 113): their tier and the paid days left. */
+function SickPayCard({ sick, startDate }: { sick: SickYear; startDate: string }) {
+  const usedUp = sick.fullLeft === 0 && sick.halfLeft === 0;
+  return (
+    <Card>
+      <CardHeader title={`Sick pay ${sick.year}`} description={`${sickPayTierLabel(sick.tier)} (art. 113)${startDate ? "" : " · no start date on file"}`} />
+      <FieldList
+        rows={[
+          ["Days used", `${plural(sick.used, "day", "days")}${sick.half || sick.unpaid ? ` · ${[sick.half ? `${sick.half} at half pay` : "", sick.unpaid ? `${sick.unpaid} unpaid` : ""].filter(Boolean).join(", ")}` : ""}`],
+          ["Full pay left", plural(sick.fullLeft, "day", "days")],
+          ["Half pay left", plural(sick.halfLeft, "day", "days")],
+        ]}
+      />
+      {usedUp ? (
+        <p role="status" className="t-12 flex items-center gap-1.5 border-t border-subtle px-4 py-2.5 text-warning">
+          <AlertTriangleIcon className="size-3.5 shrink-0" aria-hidden /> Paid allowance used up at this seniority tier: further sick days this year are unpaid unless they start once a higher tier applies.
+        </p>
+      ) : null}
+    </Card>
   );
 }

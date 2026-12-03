@@ -18,6 +18,13 @@ export function downloadCsv(filename: string, rows: (string | number)[][]) {
 
 type Line = [label: string, amount: number];
 
+/** "Retenue maladie (art. 113) : 3 jours à demi-salaire, 2 jours non rémunérés" */
+function sickLabel(s: NonNullable<Payslip["sick"]>) {
+  const days = (n: number) => `${n} ${n > 1 ? "jours" : "jour"}`;
+  const parts = [s.half ? `${days(s.half)} à demi-salaire` : "", s.unpaid ? `${days(s.unpaid)} non ${s.unpaid > 1 ? "rémunérés" : "rémunéré"}` : ""].filter(Boolean);
+  return `Retenue maladie (art. 113) : ${parts.join(", ")}`;
+}
+
 /**
  * The French payslip (bulletin de paie) for one employee and month: earnings, employee
  * deductions, net, advance repayment and net to pay, then the employer's contributions.
@@ -30,6 +37,7 @@ export function printPayslip(e: Employee, s: Payslip, month: string, company: st
     ...(s.overtime ? ([["Heures supplémentaires", s.overtime]] as Line[]) : []),
     ...(s.bonus ? ([["Prime", s.bonus]] as Line[]) : []),
     ...(s.absence ? ([["Retenue pour absence non rémunérée", -s.absence]] as Line[]) : []),
+    ...(s.sick ? ([[sickLabel(s.sick), -s.sick.amount]] as Line[]) : []),
   ];
   const deductions: Line[] = [
     [`Cotisation CNSS salariale (${pct(cnss.employee)})`, s.cnssEmployee],

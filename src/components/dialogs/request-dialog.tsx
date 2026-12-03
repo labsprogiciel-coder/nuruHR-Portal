@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatLong, formatShort, parseTime, timeInputValue } from "@/lib/dates";
 import { COUNTED_IN, DEDUCTED, FAMILY_EVENT_DAYS, MATERNITY_WEEKS, maternityEnd } from "@/lib/labour-code";
 import { computeLeaveStats, formatDays, LEAVE_COLORS, LEAVE_TYPES, overlappingRequest } from "@/lib/leave";
+import { requestSickPay, sickSplitLabel } from "@/lib/sick-pay";
 import type { LeaveRequest, LeaveType } from "@/lib/types";
 import { useToday } from "@/hooks/use-today";
 import { useLeaveProfile } from "@/hooks/use-leave-profile";
@@ -106,6 +107,9 @@ function RequestForm({ requestId, from, onDone }: { requestId?: string; from?: s
   const deducted =
     form.type === "Family event" ? Math.max(0, measured.days - stats.familyLeft) : DEDUCTED[form.type] ? measured.days : 0;
   const remaining = stats.available - deducted;
+  // How a sick request would be paid under art. 113, after this year's other sick leave
+  const sickPay =
+    form.type === "Sick" && !error ? requestSickPay(requests, leaveProfile.startDate, { from: form.from, to: form.allDay ? form.to : form.from }, requestId) : null;
 
   return (
     <form
@@ -249,6 +253,11 @@ function RequestForm({ requestId, from, onDone }: { requestId?: string; from?: s
             familyLeft={stats.familyLeft}
           />
         )}
+        {sickPay ? (
+          <p className="t-12 leading-[1.4] text-fg-2" aria-live="polite">
+            {sickSplitLabel(sickPay)} (art. 113, calendar days)
+          </p>
+        ) : null}
       </div>
 
       <DialogFooter className="-mx-5 -mb-5 bg-app px-5 py-3">

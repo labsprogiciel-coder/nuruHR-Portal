@@ -1,5 +1,5 @@
 import { withDerivedCounts } from "./family";
-import { freezeRuns } from "./team";
+import { allRequests, freezeRuns } from "./team";
 import type { AppState, Asset, Dependent, Employee, FixedTermContract, TeamRequest } from "./types";
 
 /** The calendar opens on the week shown in the design, with Tue Nov 10 selected. */
@@ -34,7 +34,7 @@ export function createSeed(): AppState {
   // Each employee's dependent count comes from the family register.
   const team = withDerivedCounts(withSeedPayouts(seed.team), seed.dependents);
   // September and October are closed: their payslips are frozen like any validated month.
-  return { ...seed, team, payrollRuns: freezeRuns(seed.payrollRuns, team) };
+  return { ...seed, team, payrollRuns: freezeRuns(seed.payrollRuns, team, allRequests(seed)) };
 }
 
 function seedData(): AppState {
@@ -483,6 +483,8 @@ function seedData(): AppState {
       // Due Feb 15: starting Jan 11, 5 weeks before, is inside the 8-to-4-week window (art. 169)
       { ...teamReq("tr-9", "emp-salimata", "pending", "Maternity", "2027-01-11", "2027-04-18", 95, "Expected due date Feb 15 · 14 weeks", "2026-10-20"), dueDate: "2027-02-15" },
       teamReq("tr-10", "emp-issouf", "approved", "Family event", "2026-05-12", "2026-05-13", 2, "Funeral in Koudougou", "2026-05-11"),
+      // Over a month in hospital: under a year of service, so 1 month full pay then half pay (art. 113)
+      teamReq("tr-11", "emp-ousmane", "approved", "Sick", "2026-10-02", "2026-11-03", 23, "Hospitalised after a road accident (not work-related) · medical certificate uploaded", "2026-10-02"),
     ],
     payrollRuns: {
       "2026-09": { month: "2026-09", status: "paid", validatedAt: "2026-09-25T09:00:00.000Z", paidAt: "2026-09-30T09:00:00.000Z" },

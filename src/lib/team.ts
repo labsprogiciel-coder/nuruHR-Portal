@@ -2,6 +2,7 @@ import { addDays, daysInMonth, diffDays, formatShort } from "./dates";
 import { breastfeedingPeriod, dependentChildCount, visaRenewalDue, yearsOfService } from "./labour-code";
 import { computeLeaveStats, type LeaveStats } from "./leave";
 import { computePayslip } from "./payroll";
+import { requestsOf, sickMonth } from "./sick-pay";
 import type { AppState, Employee, PayrollRun, TeamRequest } from "./types";
 
 /** The signed-in user's employee id: their profile and own requests stand in for this record. */
@@ -40,9 +41,13 @@ export function isCurrent(e: Pick<Employee, "departure">, today: string) {
  * Worked at least part of `month` ("YYYY-MM"): started by its end and hadn't left or reached
  * the end of the contract before it began. With both dates set, the earlier one counts.
  */
+/** Someone's last day of employment: the earlier of their departure and contract end, if any. */
+export function employmentEnd(e: Pick<Employee, "contractEnd" | "departure">): string | undefined {
+  return [e.departure?.date, e.contractEnd].filter((d): d is string => !!d).sort()[0];
+}
+
 export function employedIn(e: Pick<Employee, "startDate" | "contractEnd" | "departure">, month: string) {
-  const ends = [e.departure?.date, e.contractEnd].filter((d): d is string => !!d).sort();
-  const end = ends[0];
+  const end = employmentEnd(e);
   return e.startDate.slice(0, 7) <= month && (!end || end.slice(0, 7) >= month);
 }
 
@@ -54,7 +59,7 @@ export function employedIn(e: Pick<Employee, "startDate" | "contractEnd" | "depa
 export function monthShare(e: Pick<Employee, "startDate" | "contractEnd" | "departure">, month: string) {
   if (!employedIn(e, month)) return 0;
   const total = daysInMonth(`${month}-01`);
-  const end = [e.departure?.date, e.contractEnd].filter((d): d is string => !!d).sort()[0];
+  const end = employmentEnd(e);
   const first = e.startDate.slice(0, 7) === month ? Number(e.startDate.slice(8, 10)) : 1;
   const last = end && end.slice(0, 7) === month ? Number(end.slice(8, 10)) : total;
   return Math.max(0, last - first + 1) / total;
@@ -62,10 +67,11 @@ export function monthShare(e: Pick<Employee, "startDate" | "contractEnd" | "depa
 
 /**
  * Gives closed months that have no saved payslips a frozen set, worked out from the team as it
- * is now. Without them a closed month's payslips would be recalculated on every view and change
- * with each later raise.
+ * is now, with the sick leave past the art. 113 allowance found in `requests` (everyone's, see
+ * allRequests). Without them a closed month's payslips would be recalculated on every view and
+ * change with each later raise. Months that already have payslips are left exactly as they are.
  */
-export function freezeRuns(runs: Record<string, PayrollRun>, team: Employee[]): Record<string, PayrollRun> {
+export function freezeRuns(runs: Record<string, PayrollRun>, team: Employee[], requests: TeamRequest[] = []): Record<string, PayrollRun> {
   return Object.fromEntries(
     Object.entries(runs).map(([month, run]) => [
       month,
@@ -74,7 +80,9 @@ export function freezeRuns(runs: Record<string, PayrollRun>, team: Employee[]): 
         : {
             ...run,
             lines: Object.fromEntries(
-              team.filter((e) => employedIn(e, month)).map((e) => [e.id, computePayslip(e, {}, 0, monthShare(e, month))]),
+              team
+                .filter((e) => employedIn(e, month))
+                .map((e) => [e.id, computePayslip(e, {}, 0, monthShare(e, month), sickMonth(requestsOf(requests, e.id), e.startDate, month, employmentEnd(e)))]),
             ),
           },
     ]),
