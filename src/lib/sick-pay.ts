@@ -9,7 +9,8 @@ import type { LeaveRequest, TeamRequest } from "./types";
  * - Sick absence is counted in calendar days, from the request's first to last day (the period on
  *   the medical certificate), not the working days the request counts for leave.
  * - Overlapping or back-to-back sick requests are one absence; a day is never counted twice.
- * - The tier is set by completed years of service on the first day of each absence (sickPayTier).
+ * - The tier is set by completed years of service on the first day of each absence (sickPayTier),
+ *   leaving out approved Child care and Spouse care leave before it (art. 109, see serviceYears).
  * - Within a calendar year, days are paid in order: full pay while the days already used that year
  *   are below the full-pay quota of the absence's tier, then half pay up to full + half, then
  *   nothing. "The total of these payments is the maximum the worker can claim during a calendar
@@ -60,7 +61,7 @@ export function sickDays(requests: SickRequest[], startDate: string | undefined,
   for (const a of sickAbsences(requests)) {
     if (a.to < first || a.from > last) continue;
     // The tier is read on the absence's own first day, even when it began the year before
-    const tier = sickPayTier(startDate, a.from);
+    const tier = sickPayTier(startDate, a.from, requests);
     const quota = sickPayQuota(tier);
     for (const date of rangeKeys(a.from < first ? first : a.from, a.to > last ? last : a.to)) {
       const used = days.length;
@@ -103,7 +104,7 @@ export type SickYear = SickSplit & {
 export function sickYear(requests: SickRequest[], startDate: string | undefined, today: string): SickYear {
   const year = Number(today.slice(0, 4));
   const days = sickDays(requests, startDate, year);
-  const tier = sickPayTier(startDate, today);
+  const tier = sickPayTier(startDate, today, requests);
   const quota = sickPayQuota(tier);
   const used = days.length;
   return {

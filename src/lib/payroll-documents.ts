@@ -38,6 +38,9 @@ export function printPayslip(e: Employee, s: Payslip, month: string, company: st
     ...(s.bonus ? ([["Prime", s.bonus]] as Line[]) : []),
     ...(s.absence ? ([["Retenue pour absence non rémunérée", -s.absence]] as Line[]) : []),
     ...(s.sick ? ([[sickLabel(s.sick), -s.sick.amount]] as Line[]) : []),
+    ...(s.unpaidLeave
+      ? ([[`Congé sans solde (art. 180, 184, 186, 109) : ${s.unpaidLeave.days} ${s.unpaidLeave.days > 1 ? "jours" : "jour"}`, -s.unpaidLeave.amount]] as Line[])
+      : []),
   ];
   const deductions: Line[] = [
     [`Cotisation CNSS salariale (${pct(cnss.employee)})`, s.cnssEmployee],

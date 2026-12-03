@@ -2,7 +2,18 @@ import { isWeekend, rangeKeys } from "./dates";
 import { annualEntitlement, COUNTED_IN, DEDUCTED, FAMILY_EVENT_DAYS, YOUNG_MOTHER_DAYS_PER_CHILD, type YoungMotherFacts } from "./labour-code";
 import type { AppState, EventColor, Holiday, LeaveRequest, LeaveType, Profile } from "./types";
 
-export const LEAVE_TYPES: LeaveType[] = ["Annual leave", "Sick", "Family event", "Maternity", "Half-day leave", "Personal"];
+export const LEAVE_TYPES: LeaveType[] = [
+  "Annual leave",
+  "Sick",
+  "Family event",
+  "Maternity",
+  "Half-day leave",
+  "Personal",
+  "Child care",
+  "Spouse care",
+  "Training or event",
+  "Under-18 leave",
+];
 
 export const LEAVE_COLORS: Record<LeaveType, EventColor> = {
   "Annual leave": "green",
@@ -11,6 +22,11 @@ export const LEAVE_COLORS: Record<LeaveType, EventColor> = {
   Maternity: "purple",
   "Half-day leave": "green",
   Personal: "orange",
+  // Unpaid leave shares one colour, the only one no other type uses
+  "Child care": "cyan",
+  "Spouse care": "cyan",
+  "Training or event": "cyan",
+  "Under-18 leave": "cyan",
 };
 
 export const WORKDAY_MINUTES = 8 * 60;
@@ -102,6 +118,8 @@ export type LeaveStats = {
   youngMother: number;
   /** How many dependent children the young-mother bonus is for */
   youngMotherChildren: number;
+  /** Taken off `contract` for approved Child care and Spouse care leave this year (art. 109) */
+  unpaidLeave: number;
   pendingCount: number;
   pendingDays: number;
   upcoming: number;
@@ -132,7 +150,8 @@ export function computeLeaveStats(
   const pendingDays = sum(pending);
   const upcoming = sum(approved.filter((r) => r.from >= today));
   const familyUsed = counted.filter((r) => r.type === "Family event").reduce((a, r) => a + r.days, 0);
-  const entitlement = annualEntitlement(s.settings.contractDays, s.profile?.startDate, today, s.profile);
+  // Approved Child care and Spouse care leave reduces the allowance and seniority (art. 109)
+  const entitlement = annualEntitlement(s.settings.contractDays, s.profile?.startDate, today, s.profile, s.requests);
   const total = entitlement.total + s.settings.carryoverDays;
   return {
     available: Math.max(0, total - used - pendingDays),
@@ -140,6 +159,7 @@ export function computeLeaveStats(
     seniority: entitlement.seniority,
     youngMother: entitlement.youngMother,
     youngMotherChildren: entitlement.youngMother / YOUNG_MOTHER_DAYS_PER_CHILD,
+    unpaidLeave: entitlement.unpaidLeave,
     pendingCount: pending.length,
     pendingDays,
     upcoming,
@@ -150,10 +170,14 @@ export function computeLeaveStats(
   };
 }
 
-/** The bonuses inside this year's entitlement, e.g. ["2 for seniority", "4 for young mother (2 children)"]. */
-export function entitlementBonuses(s: Pick<LeaveStats, "seniority" | "youngMother" | "youngMotherChildren">): string[] {
+/**
+ * The bonuses and reductions inside this year's entitlement, e.g. ["2 for seniority", "4 for young
+ * mother (2 children)", "−2.5 for unpaid leave (art. 109)"].
+ */
+export function entitlementBonuses(s: Pick<LeaveStats, "seniority" | "youngMother" | "youngMotherChildren"> & Partial<Pick<LeaveStats, "unpaidLeave">>): string[] {
   const parts: string[] = [];
   if (s.seniority) parts.push(`${formatDays(s.seniority)} for seniority`);
   if (s.youngMother) parts.push(`${formatDays(s.youngMother)} for young mother (${plural(s.youngMotherChildren, "child", "children")})`);
+  if (s.unpaidLeave) parts.push(`−${formatDays(s.unpaidLeave)} for unpaid leave (art. 109)`);
   return parts;
 }

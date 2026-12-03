@@ -46,7 +46,8 @@ export type RequestInput = {
   start: number;
   end: number;
   notes: string;
-} & MaternityInput;
+} & MaternityInput &
+  ChildCareInput;
 
 /** What a maternity request adds (art. 169); ignored for other types. */
 export type MaternityInput = Pick<LeaveRequest, "dueDate" | "lateStartCertified" | "extensionWeeks">;
@@ -60,6 +61,14 @@ export function maternityFields(type: LeaveType, input: MaternityInput): Materni
     ...(input.lateStartCertified ? { lateStartCertified: true } : {}),
     ...(extensionWeeks ? { extensionWeeks } : {}),
   };
+}
+
+/** What a Child care request adds (art. 184); ignored for other types. */
+export type ChildCareInput = Pick<LeaveRequest, "seriousIllness">;
+
+/** The Child care field to store on a request of `type`: only for Child care, and only when set. */
+export function childCareFields(type: LeaveType, input: ChildCareInput): ChildCareInput {
+  return type === "Child care" && input.seriousIllness ? { seriousIllness: true } : {};
 }
 
 /** A family register entry as entered: status, dates and who declared it are set by the store. */
@@ -129,7 +138,7 @@ type Actions = {
    * staff without the app). Returns false, changing nothing, when the dates are empty or
    * clash with leave they already have.
    */
-  recordLeave: (employeeId: string, input: { type: LeaveType; from: string; to: string; notes: string } & MaternityInput) => boolean;
+  recordLeave: (employeeId: string, input: { type: LeaveType; from: string; to: string; notes: string } & MaternityInput & ChildCareInput) => boolean;
   /** HR records the birth on a maternity leave, or moves its last day (art. 169, 171). Works on anyone's request, the user's own included. */
   updateMaternity: (id: string, patch: { birthDate?: string; to?: string }) => boolean;
   addHoliday: (date: string, name: string) => void;
@@ -245,7 +254,12 @@ export function migrateSaved(next: Partial<AppState>, version: number): AppState
     payrollInputs: next.payrollInputs ?? {},
     advances: next.advances ?? [],
     // Months already closed keep their frozen payslips; only months saved without any get them
-    payrollRuns: freezeRuns(next.payrollRuns ?? {}, team, allRequests({ requests: next.requests ?? [], teamRequests: next.teamRequests ?? [] })),
+    payrollRuns: freezeRuns(
+      next.payrollRuns ?? {},
+      team,
+      allRequests({ requests: next.requests ?? [], teamRequests: next.teamRequests ?? [] }),
+      next.holidays ?? [],
+    ),
   } as AppState;
 }
 
@@ -492,6 +506,7 @@ export const useAppStore = create<AppStore>()(
           notes: input.notes.trim() || input.type,
           submittedAt: new Date().toISOString(),
           ...maternityFields(input.type, input),
+          ...childCareFields(input.type, input),
         };
         // A birth HR already recorded stays with the request
         const before = existingId ? get().requests.find((r) => r.id === existingId) : undefined;
@@ -592,6 +607,7 @@ export const useAppStore = create<AppStore>()(
           notes: input.notes.trim() || `${input.type} · recorded by HR`,
           submittedAt: new Date().toISOString(),
           ...maternityFields(input.type, input),
+          ...childCareFields(input.type, input),
         };
         // The signed-in person's own leave also shows on their calendar
         if (own) set((st) => ({ requests: [req, ...st.requests], events: [...st.events, ...eventsForRequest(req)] }));

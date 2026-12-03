@@ -1,4 +1,4 @@
-import { addDays, addMonths, daysInMonth, diffDays } from "./dates";
+import { addDays, addMonths, daysInMonth, diffDays, rangeKeys } from "./dates";
 import type { Dependent, Employee, FixedTermContract, FixedTermExemption, LeaveRequest, LeaveType, TrialCategory } from "./types";
 
 /**
@@ -215,6 +215,13 @@ export const COUNTED_IN: Record<LeaveType, "calendar" | "working"> = {
   Maternity: "calendar",
   "Half-day leave": "working",
   Personal: "working",
+  // Art. 184 and art. 109 point 15 give their lengths in months: calendar time
+  "Child care": "calendar",
+  "Spouse care": "calendar",
+  // Art. 186: "quinze jours ouvrables"
+  "Training or event": "working",
+  // Art. 180 al. 2: "trente jours calendaires"
+  "Under-18 leave": "calendar",
 };
 
 /**
@@ -228,7 +235,94 @@ export const DEDUCTED: Record<LeaveType, boolean> = {
   Maternity: false,
   "Half-day leave": true,
   Personal: true,
+  // Unpaid leave never comes off the annual allowance; see the unpaid-leave constants below
+  "Child care": false,
+  "Spouse care": false,
+  "Training or event": false,
+  "Under-18 leave": false,
 };
+
+/**
+ * Unpaid leave (congé sans solde) and unpaid authorised absences. None comes off the annual
+ * allowance; payroll takes the days off the salary (see unpaidLeaveDeduction in payroll.ts) and the
+ * request rules are in unpaid-leave.ts.
+ *
+ * Art. 184: any employee can take six months of unpaid leave, renewable once, to look after their
+ * child. The employer grants it provided the request was made at least one month before it starts.
+ * If the child is seriously ill, the leave can be one year, renewable once, and the one-month notice
+ * doesn't apply.
+ */
+export const CHILD_CARE_MONTHS = 6;
+export const CHILD_CARE_SERIOUS_ILLNESS_MONTHS = 12;
+/** "Renewable once": the first period and one renewal, back to back */
+export const CHILD_CARE_MAX_PERIODS = 2;
+export const CHILD_CARE_NOTICE_MONTHS = 1;
+
+/** Art. 109 point 15: the contract is suspended while the employee assists their sick spouse, up to three months renewable once. */
+export const SPOUSE_CARE_MONTHS = 3;
+export const SPOUSE_CARE_MAX_MONTHS = 2 * SPOUSE_CARE_MONTHS;
+
+/**
+ * Art. 186: unpaid authorised absences, up to fifteen working days ("jours ouvrables") a year, not
+ * deducted from paid leave, to (1) attend an official training course or cultural or sports
+ * education, (2) represent a recognised public-interest association or take part in its
+ * activities, (3) represent Burkina Faso in an international sports or cultural competition. They
+ * are granted at the request of the competent ministry or an authorised body. "Les suspensions de
+ * contrat résultant du congé payé et de l'application des points 1 à 3 ci-dessus cités, ne peuvent
+ * excéder trois fois dans la même année civile."
+ */
+export const TRAINING_EVENT_DAYS = 15;
+export const PAID_LEAVE_SUSPENSIONS_PER_YEAR = 3;
+
+/**
+ * Art. 180 al. 2: workers under eighteen are entitled, if they ask, to thirty calendar days of
+ * unpaid leave a year, whatever their length of service, on top of their paid leave.
+ */
+export const UNDER_18_AGE_LIMIT = 18;
+export const UNDER_18_UNPAID_DAYS = 30;
+
+/** The unpaid leave types, which payroll takes off the salary. */
+export const UNPAID_TYPES: readonly LeaveType[] = ["Child care", "Spouse care", "Training or event", "Under-18 leave"];
+
+/**
+ * Art. 109: the contract is suspended during art. 184 leave (point 6) and while assisting a sick
+ * spouse (point 15). Its last paragraphs leave the periods under points 6 and 15, among others, out
+ * of the service counted for seniority and out of the service that earns paid leave.
+ */
+export const SUSPENDING_TYPES: readonly LeaveType[] = ["Child care", "Spouse care"];
+
+/**
+ * Calendar days from `from` to `to` (inclusive) covered by approved Child care or Spouse care
+ * leave. A day covered by two requests counts once.
+ * ASSUMPTION (to confirm with a labour lawyer): the suspension runs every calendar day of the
+ * request, public holidays included, since it is a period of the contract and not days of leave.
+ */
+export function suspendedDays(requests: Pick<LeaveRequest, "type" | "status" | "from" | "to">[], from: string, to: string): number {
+  if (!from || !to || to < from) return 0;
+  const days = new Set<string>();
+  for (const r of requests) {
+    if (r.status !== "approved" || !SUSPENDING_TYPES.includes(r.type) || !r.from || r.to < r.from) continue;
+    const a = r.from > from ? r.from : from;
+    const b = r.to < to ? r.to : to;
+    if (a <= b) for (const d of rangeKeys(a, b)) days.add(d);
+  }
+  return days.size;
+}
+
+/**
+ * The service start that seniority is counted from on `date`: the start date pushed later by the
+ * days of approved Child care and Spouse care leave before `date`, which don't count as service
+ * (art. 109). The real start date stays on file and is what "years at the company" shows.
+ */
+export function serviceStart(startDate: string, requests: Pick<LeaveRequest, "type" | "status" | "from" | "to">[], date: string): string {
+  if (!startDate) return startDate;
+  return addDays(startDate, suspendedDays(requests, startDate, addDays(date, -1)));
+}
+
+/** Whole years of service on `today` for seniority, leaving out art. 109 suspensions (see serviceStart). */
+export function serviceYears(startDate: string, requests: Pick<LeaveRequest, "type" | "status" | "from" | "to">[], today: string): number {
+  return yearsOfService(serviceStart(startDate, requests, today), today);
+}
 
 export function seniorityBonusDays(years: number): number {
   return SENIORITY_STEPS.find(([min]) => years >= min)?.[1] ?? 0;
@@ -276,13 +370,28 @@ export function youngMotherBonusDays(p: YoungMotherFacts | undefined, today: str
 
 /**
  * Days the employee is entitled to in `today`'s calendar year: the yearly allowance, pro-rated
- * by full months of service in the year they were hired, plus the seniority bonus and the
- * young-mother bonus. Neither bonus is pro-rated in the hiring year.
+ * by full months of service in the year they were hired, less the art. 109 reduction for unpaid
+ * leave, plus the seniority bonus and the young-mother bonus. Neither bonus is pro-rated in the
+ * hiring year.
  * Both bonuses are "jours ouvrables" (working days) in the Code, while annual leave is counted in
  * calendar days; like seniority, the young-mother days are simply added to the calendar-day
  * allowance. That simplification is to be confirmed with an accountant.
+ *
+ * `requests` are the employee's own. Approved Child care and Spouse care leave (art. 109 points 6
+ * and 15) doesn't earn paid leave and doesn't count for seniority:
+ * - ASSUMPTION (to confirm with an accountant): the allowance loses yearlyDays ÷ 12 for every 30
+ *   calendar days of such leave in the leave year (booked ahead included), pro rata and rounded to
+ *   the nearest half day like the hiring-year pro-rating; never below 0. 60 days off with 30 days a
+ *   year takes off 5.
+ * - The seniority bonus reads serviceYears, which leaves those days out.
  */
-export function annualEntitlement(yearlyDays: number, startDate: string | undefined, today: string, mother?: YoungMotherFacts) {
+export function annualEntitlement(
+  yearlyDays: number,
+  startDate: string | undefined,
+  today: string,
+  mother?: YoungMotherFacts,
+  requests: Pick<LeaveRequest, "type" | "status" | "from" | "to">[] = [],
+) {
   const year = Number(today.slice(0, 4));
   // Not started by the end of the leave year: nothing yet, young-mother days included
   const notYetHired = !!startDate && Number(startDate.slice(0, 4)) > year;
@@ -294,9 +403,17 @@ export function annualEntitlement(yearlyDays: number, startDate: string | undefi
   } else if (notYetHired) {
     base = 0;
   }
-  const seniority = startDate ? seniorityBonusDays(yearsOfService(startDate, today)) : 0;
+  const off = suspendedDays(requests, `${year}-01-01`, `${year}-12-31`);
+  const unpaidLeave = Math.min(base, unpaidLeaveReduction(yearlyDays, off));
+  base -= unpaidLeave;
+  const seniority = startDate ? seniorityBonusDays(serviceYears(startDate, requests, today)) : 0;
   const youngMother = notYetHired ? 0 : youngMotherBonusDays(mother, today);
-  return { base, seniority, youngMother, total: base + seniority + youngMother };
+  return { base, seniority, youngMother, unpaidLeave, total: base + seniority + youngMother };
+}
+
+/** What `daysOff` calendar days of art. 109 suspension take off a yearly allowance of `yearlyDays` (see annualEntitlement). */
+export function unpaidLeaveReduction(yearlyDays: number, daysOff: number): number {
+  return Math.round(((yearlyDays / 12) * (Math.max(0, daysOff) / 30)) * 2) / 2;
 }
 
 /**
@@ -340,7 +457,7 @@ export function trialLastDay(start: string, category: TrialCategory, periods = 1
  * target month has no such day (one month from 31 January), the period ends on that month's last
  * day.
  */
-function lastDayAfterMonths(start: string, months: number): string {
+export function lastDayAfterMonths(start: string, months: number): string {
   const same = addMonths(start, months);
   // addMonths clamps to the month's last day when the day doesn't exist there
   const clamped = Number(start.slice(8, 10)) > daysInMonth(`${same.slice(0, 7)}-01`);
@@ -536,11 +653,16 @@ export const SICK_PAY_TIERS: readonly SickPayTier[] = [
 
 /**
  * The art. 113 tier for someone on the first day of a sick absence, by completed years of service
- * (see yearsOfService). ASSUMPTION (to confirm with an accountant): with no start date on file,
- * the first tier ("less than a year"), the least generous reading.
+ * (see serviceYears: approved Child care and Spouse care leave before that day doesn't count,
+ * art. 109). ASSUMPTION (to confirm with an accountant): with no start date on file, the first
+ * tier ("less than a year"), the least generous reading.
  */
-export function sickPayTier(startDate: string | undefined, firstDay: string): SickPayTier {
-  const years = startDate ? yearsOfService(startDate, firstDay) : 0;
+export function sickPayTier(
+  startDate: string | undefined,
+  firstDay: string,
+  requests: Pick<LeaveRequest, "type" | "status" | "from" | "to">[] = [],
+): SickPayTier {
+  const years = startDate ? serviceYears(startDate, requests, firstDay) : 0;
   return [...SICK_PAY_TIERS].reverse().find((t) => years >= t.minYears) ?? SICK_PAY_TIERS[0];
 }
 

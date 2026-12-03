@@ -420,6 +420,18 @@ describe("maternity (art. 169–172)", () => {
     expect(state().updateMaternity("tr-3", { birthDate: "2026-11-20" })).toBe(false);
   });
 
+  it("keeps the serious-illness flag on child care only (art. 184)", () => {
+    useAppStore.setState(createSeed());
+    const input = { from: "2027-03-01", to: "2027-08-31", notes: "", seriousIllness: true };
+    expect(state().recordLeave("emp-mariam", { ...input, type: "Child care" })).toBe(true);
+    expect(state().teamRequests[0]).toMatchObject({ type: "Child care", seriousIllness: true, status: "approved" });
+    expect(state().recordLeave("emp-issouf", { ...input, type: "Spouse care", to: "2027-05-31" })).toBe(true);
+    expect(state().teamRequests[0].seriousIllness).toBeUndefined();
+    const own = state().submitRequest({ type: "Child care", from: "2027-06-01", to: "2027-06-30", allDay: true, start: 0, end: 0, notes: "", seriousIllness: false });
+    expect(own).not.toBeNull();
+    expect(own!.seriousIllness).toBeUndefined();
+  });
+
   it("keeps the maternity fields on maternity leave only", () => {
     useAppStore.setState(createSeed());
     const input = { from: "2027-03-01", to: "2027-06-13", notes: "", dueDate: "2027-04-05", lateStartCertified: true, extensionWeeks: 1 };

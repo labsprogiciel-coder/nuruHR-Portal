@@ -18,11 +18,16 @@ import { SHORTCUTS } from "@/components/shell/keyboard-shortcuts";
 import { formatWeekday, MONTHS } from "@/lib/dates";
 import {
   ANNUAL_DAYS_PER_MONTH,
+  CHILD_CARE_MONTHS,
   FAMILY_EVENT_DAYS,
   LABOUR_CODE,
   MATERNITY_EXTENSION_WEEKS,
   MATERNITY_WEEKS,
+  SPOUSE_CARE_MONTHS,
   STATUTORY_ANNUAL_DAYS,
+  TRAINING_EVENT_DAYS,
+  UNDER_18_AGE_LIMIT,
+  UNDER_18_UNPAID_DAYS,
   YOUNG_MOTHER_DAYS_PER_CHILD,
 } from "@/lib/labour-code";
 import { computeLeaveStats, entitlementBonuses, formatDays } from "@/lib/leave";
@@ -154,7 +159,7 @@ export function PolicyDialog({ open, onClose }: BaseProps) {
     },
     {
       title: "How days are counted",
-      body: "Annual and maternity leave count calendar days, weekends included. Other leave counts working days. Public holidays inside a request are never counted; partial days are counted in hours (8h = 1 day).",
+      body: "Annual, maternity, child care, spouse care and under-18 leave count calendar days, weekends included. Other leave counts working days. Public holidays inside a request are never counted; partial days are counted in hours (8h = 1 day).",
     },
     {
       title: "Family events",
@@ -163,6 +168,10 @@ export function PolicyDialog({ open, onClose }: BaseProps) {
     {
       title: "Sick and maternity leave",
       body: `Neither comes off your balance. Sick leave needs a medical certificate uploaded in Documents. Maternity leave lasts ${MATERNITY_WEEKS} weeks, starting 8 to 4 weeks before the due date (up to 2 weeks before with a doctor’s certificate), and can be extended by up to ${MATERNITY_EXTENSION_WEEKS} weeks for a certified illness caused by the pregnancy or the birth. At most 10 weeks of it fall after the birth, unless the baby comes early or the leave started late with a certificate, and no one may work in the 6 weeks after the birth.`,
+    },
+    {
+      title: "Unpaid leave",
+      body: `None of it comes off your balance, but it isn’t paid. Child care: ${CHILD_CARE_MONTHS} months to look after your child, renewable once, asked a month ahead; a year, renewable once and without notice, if the child is seriously ill (art. 184). Spouse care: up to ${SPOUSE_CARE_MONTHS} months to assist a sick spouse, renewable once (art. 109). Neither counts as service for seniority or paid leave, so your allowance goes down by ${formatDays(settings.contractDays / 12)} days per 30 days off. Training or event: up to ${TRAINING_EVENT_DAYS} working days a year for official training, a public-interest association or representing Burkina Faso (art. 186). Workers under ${UNDER_18_AGE_LIMIT} can take ${UNDER_18_UNPAID_DAYS} calendar days a year on top of paid leave (art. 180).`,
     },
     {
       title: "Approval",
