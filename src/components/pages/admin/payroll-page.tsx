@@ -892,6 +892,22 @@ function RulesDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
           </p>
         </section>
         <section className="grid gap-1.5">
+          <h3 className="t-14 text-fg">Notice and departure · art. 75–90, to verify</h3>
+          <p className="t-14 leading-[1.45] text-fg-2">
+            A permanent contract (CDI) ended by one party is notified in writing, stating the reason; the notice runs from the day the letter is handed
+            over (art. 75). Notice is 8 days paid by the hour or day, 1 month for staff, 3 months for managers, supervisors and technicians (art. 76).
+            During it the worker gets 2 working days a week off on full pay to look for a job (art. 77). Notice not observed is owed by the party that
+            ended the contract: the pay and benefits of all kinds the worker would have had for it (art. 78). Our estimate pro-rates the average pay
+            over the notice (÷ {time.daysPerMonth} a day for an 8-day notice); to verify. A dismissal not in writing or without its reason owes the worker 3
+            months&rsquo; pay; a resignation not in writing owes the employer 1 month (art. 84). These use the average global monthly pay over the last 6
+            months, or since hire (art. 85, 88). Court damages are capped at 6 or 24 months (art. 87). Claims are time-barred 5 years after the last day
+            (art. 89). Ending it less than 15 days before annual leave, or during it, adds 8 days or 1 month to the notice indemnity (art. 90).
+            Assumptions, to confirm with a labour lawyer: the handover day is the first day of notice, only full weeks of notice give days off,
+            transport is left out of the average, a category not set counts as staff paid by the month, and a dismissed worker who leaves early for
+            a new job is owed nothing for the rest of the notice. Severance follows your collective agreement (art. 81); no amount is worked out.
+          </p>
+        </section>
+        <section className="grid gap-1.5">
           <h3 className="t-14 text-fg">Salary advances</h3>
           <p className="t-14 leading-[1.45] text-fg-2">
             Withheld from the net salary in the instalment set on the employee file, oldest advance first, never more than the net. CNSS and IUTS are

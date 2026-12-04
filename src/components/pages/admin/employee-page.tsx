@@ -43,6 +43,7 @@ import { ageLabel } from "@/lib/family";
 import { breastfeedingPeriod, seniorityBonusDays, sickPayTierLabel, visaRenewalDue, yearsOfService } from "@/lib/labour-code";
 import { entitlementBonuses, formatDays, plural } from "@/lib/leave";
 import { formatMoney } from "@/lib/money";
+import { noticeSummary } from "@/lib/notice";
 import { ALLOWANCES, computePayslip, normalizeSlip } from "@/lib/payroll";
 import { printPayslip } from "@/lib/payroll-documents";
 import { isBatch, payoutAccount } from "@/lib/payouts";
@@ -62,6 +63,7 @@ import { EmployeeDialog, sexLabel } from "./employee-dialog";
 import { categoryLabel } from "./employee-trial";
 import { ContractTab } from "./contract-tab";
 import { FamilyCard, iutsSummary } from "./family";
+import { noticeRows, printNoticeLetter } from "./notice-section";
 import { PayoutName } from "./payout-logo";
 import { ApprovalRow, ContractBadge, EmployeeAvatar, FieldList, useTeam } from "./shared";
 
@@ -168,6 +170,15 @@ export function EmployeePage({ id }: { id: string }) {
   if (e.departure) {
     const dep = e.departure;
     docs.push({ id: "certificate", name: "Work certificate (certificat de travail)", meta: `Last day ${formatLong(dep.date)}`, open: () => printWorkCertificate(e, company, today) });
+    const notice = dep.notice;
+    if (notice) {
+      docs.push({
+        id: "notice-letter",
+        name: dep.reason === "Resignation" ? "Resignation acknowledgement (accusé de réception)" : "Dismissal letter (lettre de licenciement)",
+        meta: `Notified ${formatLong(notice.notifiedOn)} · art. 75`,
+        open: () => printNoticeLetter(e, { ...dep, notice }, company),
+      });
+    }
   }
   for (const [month, run] of Object.entries(runs).sort(([a], [b]) => b.localeCompare(a))) {
     // Closed months always carry their payslips, so a later raise never rewrites them
@@ -313,6 +324,30 @@ export function EmployeePage({ id }: { id: string }) {
                 ]}
               />
             </Card>
+            {e.departure ? (
+              <Card>
+                <CardHeader
+                  title="Departure"
+                  description={e.departure.notice ? "Notice, letter and claims · art. 75–90" : "Claims about the ending · art. 89"}
+                  actions={
+                    e.departure.notice ? (
+                      <Button variant="ghost" size="sm" className="h-9 px-3" onClick={() => printNoticeLetter(e, { ...e.departure!, notice: e.departure!.notice! }, company)}>
+                        <PrinterIcon /> Letter
+                      </Button>
+                    ) : null
+                  }
+                />
+                <FieldList
+                  rows={noticeRows(
+                    e,
+                    e.departure,
+                    e.departure.notice
+                      ? noticeSummary({ employee: e, reason: e.departure.reason, lastDay: e.departure.date, notice: e.departure.notice, runs, leave: history })
+                      : null,
+                  )}
+                />
+              </Card>
+            ) : null}
             <CnssDeclarationsCard employee={e} today={today} />
             {breastfeeding ? <BreastfeedingCard employee={e} until={breastfeeding.until} canEdit={!left} /> : null}
           </TabsContent>

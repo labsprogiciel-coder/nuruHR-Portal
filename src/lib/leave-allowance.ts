@@ -29,10 +29,17 @@ export const calendarDays = (from: string, to: string) => Math.max(0, diffDays(f
  * only one treated as an expense reimbursement and left out; the base counted is the one on the
  * payslip (pro-rated for a part month), before unpaid absence, sick or unpaid leave.
  */
-function payElements(s: ReturnType<typeof normalizeSlip>) {
+export function payElements(s: ReturnType<typeof normalizeSlip>) {
   let allowances = 0;
   for (const [kind, amount] of Object.entries(s.allowances)) if (kind !== "transport") allowances += amount ?? 0;
   return s.base + allowances + s.overtime + s.bonus;
+}
+
+/** The same pay elements from the employee file: base salary plus allowances other than transport. */
+export function currentPayElements(e: Pick<Employee, "monthlySalary" | "allowances">) {
+  let allowances = 0;
+  for (const [kind, amount] of Object.entries(e.allowances ?? {})) if (kind !== "transport") allowances += amount ?? 0;
+  return e.monthlySalary + allowances;
 }
 
 export type LeaveAllowanceMinimum = {
@@ -68,12 +75,7 @@ export function leaveAllowanceMinimum(
     if (!line || month < firstMonth || month >= startMonth) continue;
     totals.push(payElements(normalizeSlip(line)));
   }
-  const fallback = () => {
-    let allowances = 0;
-    for (const [kind, amount] of Object.entries(e.allowances ?? {})) if (kind !== "transport") allowances += amount ?? 0;
-    return e.monthlySalary + allowances;
-  };
-  const monthlyAverage = totals.length ? totals.reduce((a, b) => a + b, 0) / totals.length : fallback();
+  const monthlyAverage = totals.length ? totals.reduce((a, b) => a + b, 0) / totals.length : currentPayElements(e);
   const days = calendarDays(leave.from, leave.to);
   return {
     minimum: Math.round((monthlyAverage / PAYROLL_RULES.time.daysPerMonth) * days),

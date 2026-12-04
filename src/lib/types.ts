@@ -329,6 +329,32 @@ export type Departure = {
   reason: DepartureReason;
   note?: string;
   recordedAt: string;
+  /**
+   * A CDI ended by the employer or the worker: how it was notified (art. 75). Absent on other
+   * departures and on those recorded before it existed.
+   */
+  notice?: DepartureNotice;
+};
+
+/** The written notification of the end of a CDI (art. 75), as HR records it with the departure. */
+export type DepartureNotice = {
+  /** The day the notification was handed over; the notice runs from it (art. 75) */
+  notifiedOn: string;
+  /** Notified in writing (art. 75, 83) */
+  inWriting: boolean;
+  /** The reason is stated in the letter (art. 75, 83) */
+  reasonStated: boolean;
+  /** Dismissal only: the worker left before the end of the notice to take a new job (art. 77) */
+  leftEarlyForNewJob?: boolean;
+  /** The reason as written in the letter, used for the printed letter only */
+  motive?: string;
+  /**
+   * The employee's category (art. 76) when the departure was recorded: it sets the notice length
+   * and the art. 90 surcharge basis, so editing the category later doesn't rewrite them. Not set on
+   * records made before it existed, or when the file had no category: the employee's current
+   * category is used then, and none at all means staff, assumed (see noticeCategory in notice.ts).
+   */
+  category?: TrialCategory;
 };
 
 /** A month's payroll once HR has acted on it; months with no entry are drafts. */

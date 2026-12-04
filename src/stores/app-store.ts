@@ -133,7 +133,11 @@ type Actions = {
   addEmployee: (e: Omit<Employee, "id" | "initials" | "departure" | "dependents">) => string;
   /** HR: correct or update a file. The signed-in user's identity fields live in their profile. */
   updateEmployee: (id: string, patch: Partial<Omit<Employee, "id" | "initials" | "departure" | "dependents">>) => void;
-  /** HR: record that someone is leaving; `returnAssets` takes back what they hold. */
+  /**
+   * HR: record that someone is leaving; `returnAssets` takes back what they hold, only once their
+   * last day has come (a last day after today leaves it with them). A notice without a category
+   * gets the employee's current one (art. 76, 90).
+   */
   recordDeparture: (id: string, departure: Omit<Departure, "recordedAt">, returnAssets: boolean) => void;
   /** HR: record a fixed-term contract or renewal (art. 59); the contract end follows the latest. */
   addFixedTerm: (employeeId: string, entry: Omit<FixedTermContract, "id">) => void;
@@ -866,13 +870,19 @@ export const useAppStore = create<AppStore>()(
         const e = get().team.find((x) => x.id === id);
         if (!e || id === ME) return;
         const held = get().assets.filter((a) => a.employeeId === id);
+        // Equipment comes back on or after the last day: before it, they still work and hold it
+        const returning = returnAssets && departure.date <= toKey(new Date());
+        // The notice keeps the category that set it (art. 76, 90), so a later edit doesn't rewrite it
+        const notice = departure.notice && !departure.notice.category && e.category ? { ...departure.notice, category: e.category } : departure.notice;
         set((s) => ({
-          team: s.team.map((x) => (x.id === id ? { ...x, departure: { ...departure, recordedAt: new Date().toISOString() } } : x)),
-          assets: returnAssets
+          team: s.team.map((x) =>
+            x.id === id ? { ...x, departure: { ...departure, ...(notice ? { notice } : {}), recordedAt: new Date().toISOString() } } : x,
+          ),
+          assets: returning
             ? s.assets.map((a) => (a.employeeId === id ? { ...a, employeeId: null, assignedOn: undefined, status: a.status === "in-repair" ? a.status : "in-stock" } : a))
             : s.assets,
         }));
-        const back = returnAssets && held.length ? ` · ${held.length} ${held.length === 1 ? "item" : "items"} back in stock` : "";
+        const back = returning && held.length ? ` · ${held.length} ${held.length === 1 ? "item" : "items"} back in stock` : "";
         toast.success("Departure recorded", { description: `${e.name} · last day ${formatShort(departure.date)}${back}` });
       },
       addFixedTerm: (employeeId, entry) => {
