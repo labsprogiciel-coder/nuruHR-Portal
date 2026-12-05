@@ -3,6 +3,7 @@ import { dependentChildCount } from "@/lib/labour-code";
 import { leaveAllowanceMinimum } from "@/lib/leave-allowance";
 import { registerEntries } from "@/lib/pay-register";
 import { computePayslip } from "@/lib/payroll";
+import { diffRules, payrollRulesFor, rulesAt } from "@/lib/policies";
 import { createSeed, STATE_VERSION } from "@/lib/seed";
 import { allRequests, employeeLeaveStats, employees, ME } from "@/lib/team";
 import type { AppState } from "@/lib/types";
@@ -223,8 +224,9 @@ describe("family register", () => {
     // v13 (trial rules), v14 (fixed-term histories), v15 (maternity rules) and v16 (pay deadlines,
     // leave allowances, CNSS declarations) came after this test; the v11 → current path must still
     // hold. The seed's CDD already has its history, so v14 adds nothing here, v15 adds nothing to
-    // saved data, and the seed's files already carry v16's declarations.
-    expect(STATE_VERSION).toBe(16);
+    // saved data, and the seed's files already carry v16's declarations. v17 (policies) keeps the
+    // seed's versions, whose v1 is the statutory rules, so balances and payslips don't move.
+    expect(STATE_VERSION).toBe(17);
     expect(migrated.team.every((e) => e.sex === undefined && e.birthDate === undefined)).toBe(true);
     expect(migrated.team).toEqual(saved.team);
     expect(migrated.dependents).toEqual(saved.dependents);
@@ -616,5 +618,266 @@ describe("pay deadlines, leave allowances and CNSS declarations (art. 218, 194, 
     const current = migrateSaved(structuredClone({ ...saved, version: 16 }), 16, "2026-12-03");
     expect(current.team.every((e) => e.cnssDeclarations === undefined)).toBe(true);
     expect(current.teamRequests).toEqual(saved.teamRequests);
+  });
+});
+
+describe("policies (PRO-262)", () => {
+  const state = () => useAppStore.getState();
+  const v = (n: number) => state().policies.find((p) => p.version === n)!;
+  const raiseCnss = (rate: number) => {
+    const rules = structuredClone(state().startPolicyDraft().rules);
+    rules.payroll.cnss.employee = rate;
+    return rules;
+  };
+
+  it("seeds v1 in force with its CNSS check and v2 waiting for approval", () => {
+    useAppStore.setState(createSeed());
+    expect(v(1)).toMatchObject({ status: "published", effectiveFrom: "2026-01-01" });
+    expect(v(1).rules.verification.cnss).toEqual({ verified: true, by: "Rasmané Sawadogo", against: "CNSS circular 2026", on: "2026-03-14" });
+    expect(v(2)).toMatchObject({ status: "pending", effectiveFrom: "2027-01-01", preparedBy: state().profile.name });
+    expect(v(2).rules.leave).toMatchObject({ annualDays: 32, seniorityExtra: [{ years: 10, days: 1 }] });
+    expect(diffRules(v(1).rules, v(2).rules)).toHaveLength(2);
+    expect(rulesAt(state().policies, "2027-06-01").leave.annualDays).toBe(30);
+  });
+
+  it("publishes a pending draft once someone other than its preparer approves it", () => {
+    useAppStore.setState(createSeed());
+    const before = state().notifications.length;
+    expect(state().approvePolicyDraft("pol-2", " aminata  OUÉDRAOGO ")).toBe(false);
+    expect(state().approvePolicyDraft("pol-2", "")).toBe(false);
+    expect(v(2).status).toBe("pending");
+    expect(state().approvePolicyDraft("pol-2", "Issouf Sawadogo")).toBe(true);
+    expect(v(2)).toMatchObject({ status: "published", approvedBy: "Issouf Sawadogo" });
+    expect(v(2).publishedAt).toBeDefined();
+    // The unchanged CNSS block keeps v1's check
+    expect(v(2).rules.verification.cnss.verified).toBe(true);
+    expect(state().notifications).toHaveLength(before + 1);
+    expect(state().notifications[0]).toMatchObject({ title: "Policy v2 published, in force from January 1, 2027", href: "/admin/policies" });
+    // Once only
+    expect(state().approvePolicyDraft("pol-2", "Issouf Sawadogo")).toBe(false);
+    expect(rulesAt(state().policies, "2026-12-31").leave.annualDays).toBe(30);
+    expect(rulesAt(state().policies, "2027-01-01").leave.annualDays).toBe(32);
+    // A balance in 2027 reads it; the signed-in user has 3 years, so no seniority
+    const me = employees(state()).find((e) => e.id === ME)!;
+    expect(employeeLeaveStats(me, state(), "2027-02-01").contract).toBe(32);
+    expect(undo()).toBe("Policies");
+    expect(v(2).status).toBe("pending");
+  });
+
+  it("keeps one open draft: editing returns a pending draft to draft, discarding frees the slot", () => {
+    useAppStore.setState(createSeed());
+    expect(state().startPolicyDraft().id).toBe("pol-2");
+    expect(state().policies).toHaveLength(2);
+    // Sending again while it is pending is refused
+    expect(state().submitPolicyDraft("again")).toBe(false);
+    const edited = state().updatePolicyDraft({ effectiveFrom: "2027-01-01", reason: "x" });
+    expect(edited).toMatchObject({ id: "pol-2", status: "draft", submittedAt: undefined });
+    expect(state().approvePolicyDraft("pol-2", "Issouf Sawadogo")).toBe(false);
+    state().discardPolicyDraft();
+    expect(v(2).status).toBe("discarded");
+    // A new draft copies the rules in force and takes the next number
+    const fresh = state().startPolicyDraft();
+    expect(fresh).toMatchObject({ version: 3, status: "draft", effectiveFrom: "2027-01-01", preparedBy: state().profile.name });
+    expect(diffRules(v(1).rules, fresh.rules)).toEqual([]);
+    expect(state().startPolicyDraft().id).toBe(fresh.id);
+    // Nothing changed yet: it can't be sent
+    expect(state().submitPolicyDraft("Nothing")).toBe(false);
+    expect(v(3).status).toBe("draft");
+  });
+
+  it("sends a draft back with a note when declined, and lets it be sent again", () => {
+    useAppStore.setState(createSeed());
+    expect(state().declinePolicyDraft("pol-2", "Issouf Sawadogo", "  ")).toBe(false);
+    expect(state().declinePolicyDraft("pol-2", "Issouf Sawadogo", "Wait for the budget")).toBe(true);
+    expect(v(2)).toMatchObject({ status: "draft", declined: { by: "Issouf Sawadogo", note: "Wait for the budget" } });
+    expect(state().submitPolicyDraft("")).toBe(false);
+    expect(state().submitPolicyDraft("Budget agreed")).toBe(true);
+    expect(v(2)).toMatchObject({ status: "pending", reason: "Budget agreed" });
+  });
+
+  it("refuses payroll changes from inside a validated month, even when one is validated after sending", () => {
+    useAppStore.setState(createSeed());
+    state().discardPolicyDraft();
+    state().validatePayroll("2026-11", {});
+    state().validatePayroll("2026-12", {});
+    state().updatePolicyDraft({ rules: raiseCnss(0.06), effectiveFrom: "2026-12-20" });
+    expect(state().submitPolicyDraft("New CNSS rate")).toBe(false);
+    state().updatePolicyDraft({ effectiveFrom: "2027-01-01" });
+    expect(state().submitPolicyDraft("New CNSS rate")).toBe(true);
+    // January is validated before the approval: publishing would rewrite a closed month
+    state().validatePayroll("2027-01", {});
+    expect(state().approvePolicyDraft(v(3).id, "Issouf Sawadogo")).toBe(false);
+    expect(v(3).status).toBe("pending");
+    state().reopenPayroll("2027-01");
+    expect(state().approvePolicyDraft(v(3).id, "Issouf Sawadogo")).toBe(true);
+    // The changed CNSS block is no longer verified
+    expect(v(3).rules.verification.cnss).toEqual({ verified: false });
+  });
+
+  it("records the rules version of a validated month", () => {
+    useAppStore.setState(createSeed());
+    state().validatePayroll("2026-11", {});
+    expect(state().payrollRuns["2026-11"].rulesVersion).toBe(1);
+  });
+
+  it("computes payslips with a raised CNSS rate only from its effective date", () => {
+    useAppStore.setState(createSeed());
+    state().discardPolicyDraft();
+    state().updatePolicyDraft({ rules: raiseCnss(0.06), effectiveFrom: "2027-02-01" });
+    expect(state().submitPolicyDraft("CNSS circular 2027")).toBe(true);
+    expect(state().approvePolicyDraft(v(3).id, "Mariam Traoré")).toBe(true);
+    const e = employees(state()).find((x) => x.id === "emp-boukary")!;
+    const slip = (month: string) => computePayslip(e, {}, 0, 1, undefined, 0, payrollRulesFor(state().policies, month).payroll);
+    expect(slip("2027-01")).toEqual(computePayslip(e));
+    expect(slip("2027-02").cnssEmployee).toBe(Math.round(Math.min(slip("2027-02").gross, 800_000) * 0.06));
+    expect(slip("2027-02").net).toBeLessThan(slip("2027-01").net);
+    // Closed months keep their frozen payslips
+    expect(state().payrollRuns["2026-10"].lines!["emp-boukary"]).toEqual(createSeed().payrollRuns["2026-10"].lines!["emp-boukary"]);
+  });
+
+  it("marks a block of the version in force as verified, and the open draft follows when unchanged", () => {
+    useAppStore.setState(createSeed());
+    expect(state().setVerification("iuts", { by: "Rasmané Sawadogo", against: "CGI 2026", on: "2026-12-04" })).toBe(false);
+    expect(state().setVerification("iuts", { by: " ", against: "CGI 2026", on: "2026-12-01" })).toBe(false);
+    expect(state().setVerification("iuts", { by: "Rasmané Sawadogo", against: "CGI 2026", on: "2026-12-01" })).toBe(true);
+    expect(v(1).rules.verification.iuts).toEqual({ verified: true, by: "Rasmané Sawadogo", against: "CGI 2026", on: "2026-12-01" });
+    expect(v(2).rules.verification.iuts.verified).toBe(true);
+    // Metadata only: no new version
+    expect(state().policies).toHaveLength(2);
+    // Nothing in force to annotate: the statutory rules
+    useAppStore.setState({ policies: [] });
+    expect(state().setVerification("cnss", { by: "X", against: "Y", on: "2026-12-01" })).toBe(false);
+  });
+
+  it("carries a check to a later published version with the same figures, not to one that changes them", () => {
+    useAppStore.setState(createSeed());
+    // v2 (leave only) is published from 2027-01-01 before IUTS is checked
+    expect(state().approvePolicyDraft("pol-2", "Issouf Sawadogo")).toBe(true);
+    expect(v(2).rules.verification.iuts).toEqual({ verified: false });
+    expect(state().setVerification("iuts", { by: "Rasmané Sawadogo", against: "CGI 2026", on: "2026-12-01" })).toBe(true);
+    expect(rulesAt(state().policies, "2026-12-03").verification.iuts.verified).toBe(true);
+    // Same IUTS figures: still verified once v2 is in force
+    expect(rulesAt(state().policies, "2027-01-02").verification.iuts).toEqual({ verified: true, by: "Rasmané Sawadogo", against: "CGI 2026", on: "2026-12-01" });
+    // A draft started now starts from v2 and keeps the check
+    expect(state().startPolicyDraft().rules.verification.iuts.verified).toBe(true);
+    state().discardPolicyDraft();
+    // A later version that changes CNSS needs its own CNSS check
+    const rules = structuredClone(state().startPolicyDraft().rules);
+    rules.payroll.cnss.employee = 0.06;
+    state().updatePolicyDraft({ rules, effectiveFrom: "2027-02-01" });
+    expect(state().submitPolicyDraft("CNSS circular 2027")).toBe(true);
+    const v4 = state().policies.find((p) => p.status === "pending")!;
+    expect(state().approvePolicyDraft(v4.id, "Mariam Traoré")).toBe(true);
+    expect(state().setVerification("cnss", { by: "Rasmané Sawadogo", against: "CNSS circular 2026", on: "2026-12-02" })).toBe(true);
+    expect(v(2).rules.verification.cnss.on).toBe("2026-12-02");
+    expect(v(4).rules.verification.cnss).toEqual({ verified: false });
+  });
+
+  it("refuses an approval once the effective date has passed while waiting", () => {
+    useAppStore.setState(createSeed());
+    vi.setSystemTime(new Date(2027, 0, 2, 10, 0, 0));
+    try {
+      expect(state().approvePolicyDraft("pol-2", "Issouf Sawadogo")).toBe(false);
+      expect(v(2).status).toBe("pending");
+      // Editing the date sends it back to draft; it can be sent and approved again
+      state().updatePolicyDraft({ effectiveFrom: "2027-02-01" });
+      expect(v(2).status).toBe("draft");
+      expect(state().submitPolicyDraft("Agreed at the 2026 staff meeting")).toBe(true);
+      expect(state().approvePolicyDraft("pol-2", "Issouf Sawadogo")).toBe(true);
+    } finally {
+      vi.setSystemTime(new Date(2026, 11, 3, 10, 0, 0));
+    }
+  });
+
+  it("doesn't let the preparer approve under a new name after renaming their file", () => {
+    useAppStore.setState(createSeed());
+    state().updateEmployee(ME, { name: "Aminata Kaboré" });
+    expect(state().profile.name).toBe("Aminata Kaboré");
+    expect(state().approvePolicyDraft("pol-2", "Aminata Kaboré")).toBe(false);
+    expect(v(2).status).toBe("pending");
+    // A draft started now records who prepared it
+    expect(createSeed().policies.find((p) => p.id === "pol-2")!.preparedById).toBe(ME);
+  });
+
+  it("withdraws the publication notice when the publication is undone, and brings it back on redo", () => {
+    useAppStore.setState(createSeed());
+    const before = state().notifications.length;
+    expect(state().approvePolicyDraft("pol-2", "Issouf Sawadogo")).toBe(true);
+    expect(state().notifications[0]).toMatchObject({ policyId: "pol-2" });
+    expect(undo()).toBe("Policies");
+    expect(v(2).status).toBe("pending");
+    expect(state().notifications).toHaveLength(before);
+    expect(state().notifications.some((n) => n.policyId === "pol-2")).toBe(false);
+    expect(redo()).toBe("Policies");
+    expect(v(2).status).toBe("published");
+    expect(state().notifications[0]).toMatchObject({ policyId: "pol-2", title: "Policy v2 published, in force from January 1, 2027" });
+  });
+
+  it("keeps carry-overs within the leave policy's cap in the store, not only in the dialog", () => {
+    useAppStore.setState(createSeed());
+    const awa = () => state().team.find((e) => e.id === "emp-awa")!;
+    const onFile = awa().carryoverDays;
+    state().updateEmployee("emp-awa", { carryoverDays: 45 });
+    expect(awa().carryoverDays).toBe(30);
+    state().updateEmployee("emp-awa", { carryoverDays: -3 });
+    expect(awa().carryoverDays).toBe(0);
+    state().updateSettings({ carryoverDays: 99 });
+    expect(state().settings.carryoverDays).toBe(30);
+    state().updateEmployee(ME, { carryoverDays: 31 });
+    expect(state().settings.carryoverDays).toBe(30);
+    const id = state().addEmployee({ ...awa(), name: "Test Person", carryoverDays: 40 });
+    expect(state().team.find((e) => e.id === id)!.carryoverDays).toBe(30);
+    // A value already on file above a later, lower cap stays when other fields change
+    useAppStore.setState({ team: state().team.map((e) => (e.id === "emp-awa" ? { ...e, carryoverDays: 35 } : e)) });
+    state().updateEmployee("emp-awa", { jobTitle: "Lead", carryoverDays: 35 });
+    expect(awa().carryoverDays).toBe(35);
+    expect(onFile).toBeLessThanOrEqual(30);
+  });
+
+  it("edits the signed-in user's own carry-over from their employee file", () => {
+    useAppStore.setState(createSeed());
+    state().updateEmployee(ME, { carryoverDays: 7 });
+    expect(state().settings.carryoverDays).toBe(7);
+    expect(employees(state()).find((e) => e.id === ME)!.carryoverDays).toBe(7);
+    expect(employeeLeaveStats(employees(state()).find((e) => e.id === ME)!, state(), "2026-12-03").carryover).toBe(7);
+    // Other fields leave it alone
+    state().updateEmployee(ME, { jobTitle: "Lead Designer" });
+    expect(state().settings.carryoverDays).toBe(7);
+  });
+
+  it("loads a v16 save: v1 from the yearly allowance in Settings, closed months unchanged", () => {
+    const seed = createSeed();
+    const saved = structuredClone({
+      ...seed,
+      version: 16,
+      settings: { ...seed.settings, contractDays: 32 },
+      payrollRuns: Object.fromEntries(
+        Object.entries(seed.payrollRuns).map(([m, r]) => {
+          const copy = { ...r };
+          delete copy.rulesVersion;
+          return [m, copy];
+        }),
+      ),
+    }) as Partial<AppState>;
+    delete saved.policies;
+    const migrate = useAppStore.persist.getOptions().migrate!;
+    const migrated = migrate(structuredClone(saved), 16) as AppState;
+    expect(migrated.policies).toHaveLength(1);
+    expect(migrated.policies[0]).toMatchObject({ version: 1, status: "published", effectiveFrom: "2026-01-01", preparedBy: seed.profile.name });
+    expect(migrated.policies[0].rules.leave.annualDays).toBe(32);
+    expect(diffRules(rulesAt([], "2026-01-01"), migrated.policies[0].rules).map((c) => c.key)).toEqual(["leave.annualDays"]);
+    expect("contractDays" in migrated.settings).toBe(false);
+    expect(migrated.settings.carryoverDays).toBe(seed.settings.carryoverDays);
+    // Closed months keep their payslips and get no rules version
+    expect(migrated.payrollRuns).toEqual(saved.payrollRuns);
+    expect(migrated.payrollRuns["2026-10"].rulesVersion).toBeUndefined();
+    // Balances read the 32 days
+    const me = employees(migrated).find((e) => e.id === ME)!;
+    expect(employeeLeaveStats(me, migrated, "2026-12-03").contract).toBe(32);
+    // Below the legal minimum, it is raised to 30
+    const low = migrateSaved(structuredClone({ ...saved, settings: { ...seed.settings, contractDays: 20 } }) as Partial<AppState>, 16, "2026-12-03");
+    expect(low.policies[0].rules.leave.annualDays).toBe(30);
+    // A v17 save keeps its policies
+    expect(migrateSaved(structuredClone(seed), 17).policies).toEqual(seed.policies);
   });
 });

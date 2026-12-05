@@ -1,5 +1,5 @@
 import { sickDeduction, type SickSplit } from "./sick-pay";
-import type { Advance, AllowanceKind, Employee, PayrollInput, PayrollRun } from "./types";
+import type { Advance, AllowanceKind, Employee, PayrollInput, PayrollPolicy, PayrollRun } from "./types";
 
 /**
  * Burkina Faso payroll parameters (private sector). Every figure is kept here so a change in
@@ -52,6 +52,28 @@ export const PAYROLL_RULES = {
     daysPerMonth: 30,
   },
 } as const;
+
+/**
+ * PAYROLL_RULES as a policy's payroll block (see policies.ts): the statutory defaults every policy
+ * starts from. The last IUTS band's upper bound is null rather than Infinity so it survives JSON.
+ * A fresh copy each call, so callers may edit it.
+ */
+export function statutoryPayroll(): PayrollPolicy {
+  const { cnss, iuts, time } = PAYROLL_RULES;
+  return {
+    cnss: { ceiling: cnss.ceiling, employee: cnss.employee, employer: { ...cnss.employer } },
+    iuts: {
+      abatement: { ...iuts.abatement },
+      brackets: iuts.brackets.map(([upper, rate]): [number | null, number] => [Number.isFinite(upper) ? upper : null, rate]),
+      familyReduction: [...iuts.familyReduction],
+      exempt: { housing: { ...iuts.exempt.housing! }, transport: { ...iuts.exempt.transport! }, function: { ...iuts.exempt.function! } },
+    },
+    time: { monthlyHours: time.monthlyHours, overtime: { ...time.overtime }, daysPerMonth: time.daysPerMonth },
+  };
+}
+
+/** The statutory payroll rules, shared and read-only: the default of every computation below. */
+export const STATUTORY_PAYROLL: Readonly<PayrollPolicy> = statutoryPayroll();
 
 export const ALLOWANCES: { kind: AllowanceKind; label: string; french: string }[] = [
   { kind: "housing", label: "Housing", french: "Indemnité de logement" },
@@ -108,11 +130,15 @@ export type Payslip = {
 
 const round = (n: number) => Math.round(n);
 
-/** Progressive tax on a monthly taxable amount. */
-export function progressiveTax(taxable: number, brackets: readonly (readonly [number, number])[] = PAYROLL_RULES.iuts.brackets) {
+/**
+ * Progressive tax on a monthly taxable amount. A band with a null upper bound (a policy's last
+ * band, saved as JSON) has no upper bound, like Infinity.
+ */
+export function progressiveTax(taxable: number, brackets: readonly (readonly [number | null, number])[] = PAYROLL_RULES.iuts.brackets) {
   let tax = 0;
   let lower = 0;
-  for (const [upper, rate] of brackets) {
+  for (const [bound, rate] of brackets) {
+    const upper = bound ?? Infinity;
     if (taxable <= lower) break;
     tax += (Math.min(taxable, upper) - lower) * rate;
     lower = upper;
@@ -120,9 +146,11 @@ export function progressiveTax(taxable: number, brackets: readonly (readonly [nu
   return tax;
 }
 
-/** What one month's inputs are worth before tax: overtime pay and the absence deduction. */
-export function variablePay(base: number, input: PayrollInput = {}) {
-  const { time } = PAYROLL_RULES;
+/**
+ * What one month's inputs are worth before tax: overtime pay and the absence deduction, with the
+ * working-time rules of `time` (the statutory ones by default).
+ */
+export function variablePay(base: number, input: PayrollInput = {}, time: PayrollPolicy["time"] = STATUTORY_PAYROLL.time) {
   const hourly = base / time.monthlyHours;
   const overtime = round(hourly * ((input.overtime15 ?? 0) * (1 + time.overtime.first) + (input.overtime35 ?? 0) * (1 + time.overtime.beyond)));
   const absence = round(Math.min(time.daysPerMonth, input.absenceDays ?? 0) * (base / time.daysPerMonth));
@@ -140,6 +168,8 @@ export function variablePay(base: number, input: PayrollInput = {}) {
  * unpaidLeaveMonth in unpaid-leave.ts, which counts a whole month on leave as 30 days), each day at
  * the monthly salary ÷ 30 like an unpaid absence;
  * absence, sick leave and unpaid leave together never take off more than the base salary of the month.
+ * `rules` are the payroll rules in force for the month (rulesAt in policies.ts, on its last day),
+ * the statutory ones by default.
  */
 export function computePayslip(
   e: Pick<Employee, "monthlySalary" | "dependents" | "executive" | "allowances">,
@@ -148,8 +178,9 @@ export function computePayslip(
   share = 1,
   sick?: Pick<SickSplit, "half" | "unpaid">,
   unpaidLeaveDays = 0,
+  rules: PayrollPolicy = STATUTORY_PAYROLL,
 ): Payslip {
-  const { cnss, iuts } = PAYROLL_RULES;
+  const { cnss, iuts } = rules;
   const part = Math.min(1, Math.max(0, share));
   const base = round(e.monthlySalary * part);
   const allowances: Payslip["allowances"] = {};
@@ -160,10 +191,10 @@ export function computePayslip(
     if (amount <= 0) continue;
     allowances[kind] = amount;
     allowanceTotal += amount;
-    const rule = iuts.exempt[kind];
+    const rule = kind === "other" ? undefined : iuts.exempt[kind];
     if (rule) exempt += Math.min(amount, round(base * rule.share), rule.cap);
   }
-  const variable = variablePay(e.monthlySalary, input);
+  const variable = variablePay(e.monthlySalary, input, rules.time);
   const { overtime, bonus } = variable;
   // Unpaid absence and sick leave can't take off more than the base salary earned this month
   const absence = Math.min(variable.absence, base);
@@ -177,7 +208,7 @@ export function computePayslip(
   const cnssEmployee = round(cnssBase * cnss.employee);
   const abatement = round(Math.max(0, base - deducted) * (e.executive ? iuts.abatement.executive : iuts.abatement.staff));
   const taxable = Math.max(0, Math.floor((gross - exempt - cnssEmployee - abatement) / 100) * 100);
-  const iutsBeforeReduction = round(progressiveTax(taxable));
+  const iutsBeforeReduction = round(progressiveTax(taxable, iuts.brackets));
   const reduction = iuts.familyReduction[Math.min(e.dependents, iuts.familyReduction.length - 1)];
   const familyReduction = round(iutsBeforeReduction * reduction);
   const iutsDue = iutsBeforeReduction - familyReduction;

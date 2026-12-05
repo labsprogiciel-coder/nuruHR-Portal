@@ -33,15 +33,16 @@ export function useTeam() {
   const settings = useAppStore((s) => s.settings);
   const holidays = useAppStore((s) => s.holidays);
   const dependents = useAppStore((s) => s.dependents);
+  const policies = useAppStore((s) => s.policies);
 
   return useMemo(() => {
-    const state = { team, teamRequests, requests, profile, settings, holidays, dependents };
+    const state = { team, teamRequests, requests, profile, settings, holidays, dependents, policies };
     const everyone = withProfile(state);
     const employees = everyone.filter((e) => isCurrent(e, today));
     const byId = new Map(everyone.map((e) => [e.id, e]));
     const stats = new Map<string, LeaveStats>(everyone.map((e) => [e.id, employeeLeaveStats(e, state, today)]));
     return { today, employees, everyone, byId, stats, requests: allRequests(state) };
-  }, [team, teamRequests, requests, profile, settings, holidays, dependents, today]);
+  }, [team, teamRequests, requests, profile, settings, holidays, dependents, policies, today]);
 }
 
 /** Initials tile, in the same style as the account menu. */

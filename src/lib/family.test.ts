@@ -68,7 +68,7 @@ describe("counts", () => {
   });
 
   it("keeps payroll's reduction table and its cap of four", () => {
-    expect([0, 1, 2, 3, 4, 5, 9].map(familyReductionRate)).toEqual([0, 0.08, 0.1, 0.12, 0.14, 0.14, 0.14]);
+    expect([0, 1, 2, 3, 4, 5, 9].map((n) => familyReductionRate(n))).toEqual([0, 0.08, 0.1, 0.12, 0.14, 0.14, 0.14]);
   });
 
   it("derives each employee's count and leaves unchanged employees alone", () => {

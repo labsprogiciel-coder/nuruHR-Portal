@@ -52,9 +52,11 @@ export function needsReview(d: Pick<Dependent, "relationship" | "birthDate" | "s
   return d.status !== "rejected" && d.relationship === "child" && !!d.birthDate && ageOn(d.birthDate, today) >= REVIEW_AGE;
 }
 
-/** The IUTS family reduction rate payroll applies for this many counted dependents (capped like payroll). */
-export function familyReductionRate(count: number) {
-  const table = PAYROLL_RULES.iuts.familyReduction;
+/**
+ * The IUTS family reduction rate payroll applies for this many counted dependents (capped like
+ * payroll). `table` is the in-force policy's (see rulesAt in policies.ts), the statutory one by default.
+ */
+export function familyReductionRate(count: number, table: readonly number[] = PAYROLL_RULES.iuts.familyReduction) {
   return table[Math.min(Math.max(0, count), table.length - 1)];
 }
 

@@ -40,12 +40,13 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatLong, monthName } from "@/lib/dates";
 import { ageLabel } from "@/lib/family";
-import { breastfeedingPeriod, seniorityBonusDays, sickPayTierLabel, visaRenewalDue, yearsOfService } from "@/lib/labour-code";
+import { breastfeedingPeriod, SENIORITY_STEPS, seniorityBonusDays, sickPayTierLabel, visaRenewalDue, yearsOfService } from "@/lib/labour-code";
 import { entitlementBonuses, formatDays, plural } from "@/lib/leave";
 import { formatMoney } from "@/lib/money";
 import { noticeSummary } from "@/lib/notice";
 import { ALLOWANCES, computePayslip, normalizeSlip } from "@/lib/payroll";
 import { printPayslip } from "@/lib/payroll-documents";
+import { leaveYearRules, rulesAt, runRules, sickTiersOn } from "@/lib/policies";
 import { isBatch, payoutAccount } from "@/lib/payouts";
 import { requestsOf, sickYear, type SickYear } from "@/lib/sick-pay";
 import { inDays, ME, trialStatus } from "@/lib/team";
@@ -127,9 +128,10 @@ export function EmployeePage({ id }: { id: string }) {
   const benefits = useAppStore((s) => s.benefits);
   const myDocuments = useAppStore((s) => s.documents);
   const runs = useAppStore((s) => s.payrollRuns);
+  const policies = useAppStore((s) => s.policies);
   const e = byId.get(id);
   const s = stats.get(id);
-  const sick = useMemo(() => (e ? sickYear(requestsOf(requests, id), e.startDate, today) : null), [requests, id, e, today]);
+  const sick = useMemo(() => (e ? sickYear(requestsOf(requests, id), e.startDate, today, sickTiersOn(policies)) : null), [requests, id, e, today, policies]);
   const history = useMemo(
     () =>
       requests
@@ -158,10 +160,16 @@ export function EmployeePage({ id }: { id: string }) {
   const years = yearsOfService(e.startDate, today);
   const trial = trialStatus(e, today);
   const breastfeeding = breastfeedingPeriod(history, today);
-  const nextBonus = [20, 25, 30].find((y) => y > years);
+  // The rules in force today: seniority steps (legal and the company's) and payroll
+  const inForce = rulesAt(policies, today);
+  const extraSteps = inForce.leave.seniorityExtra;
+  const nextBonus = [...SENIORITY_STEPS, ...extraSteps]
+    .map((x) => x.years)
+    .filter((y) => y > years && seniorityBonusDays(y, extraSteps) > seniorityBonusDays(years, extraSteps))
+    .sort((a, b) => a - b)[0];
   const pending = history.filter((r) => r.status === "pending").length;
   const left = !!e.departure && e.departure.date < today;
-  const estimate = computePayslip(e);
+  const estimate = computePayslip(e, {}, 0, 1, undefined, 0, inForce.payroll);
   const enrolled = e.id === ME ? benefits.filter((b) => b.enrolled) : [];
 
   // Payslips for the months HR closed (newest first), the work certificate once a departure is
@@ -190,7 +198,7 @@ export function EmployeePage({ id }: { id: string }) {
       id: `payslip-${month}`,
       name: `Payslip · ${label}`,
       meta: `${run.status === "paid" ? "Paid" : "Validated"} · ${formatMoney(slip.toPay)} to pay`,
-      open: () => printPayslip(e, slip, month, company),
+      open: () => printPayslip(e, slip, month, company, runRules(policies, run)),
     });
   }
   if (e.id === ME) {
@@ -403,7 +411,7 @@ export function EmployeePage({ id }: { id: string }) {
                       </span>
                     ),
                   ],
-                  ["Carried-over leave", e.id === ME ? `${formatDays(s.carryover)} days (from their settings)` : `${formatDays(e.carryoverDays)} days`],
+                  ["Carried-over leave", `${formatDays(e.id === ME ? s.carryover : e.carryoverDays)} days`],
                 ]}
               />
             </Card>
@@ -510,7 +518,7 @@ export function EmployeePage({ id }: { id: string }) {
                 icon="per-year"
                 label="Entitlement"
                 value={formatDays(s.contract)}
-                hint={entitlementBonuses(s).length ? `Incl. ${entitlementBonuses(s).join(" and ")}` : nextBonus ? `+${seniorityBonusDays(nextBonus)} days at ${nextBonus} years` : "2.5 days per month"}
+                hint={entitlementBonuses(s).length ? `Incl. ${entitlementBonuses(s).join(" and ")}` : nextBonus ? `+${seniorityBonusDays(nextBonus, extraSteps)} days at ${nextBonus} years` : `${formatDays(leaveYearRules(policies, today).annualDays / 12)} days per month`}
               />
               <StatTile icon="upcoming" label="Taken and booked" value={formatDays(s.taken + s.upcoming)} hint={`${formatDays(s.upcoming)} still ahead`} />
               <StatTile icon="pending" label="Pending" value={pending} hint={pending ? `${plural(s.pendingDays, "day", "days")} held` : "Nothing to review"} />

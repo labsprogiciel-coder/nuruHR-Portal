@@ -23,9 +23,10 @@ export function StatsPanel({ onShowPending }: { onShowPending: () => void }) {
   const requests = useAppStore((s) => s.requests);
   const settings = useAppStore((s) => s.settings);
   const holidays = useAppStore((s) => s.holidays);
+  const policies = useAppStore((s) => s.policies);
   const leaveProfile = useLeaveProfile();
   const today = useToday();
-  const s = useMemo(() => computeLeaveStats({ requests, settings, holidays, profile: leaveProfile }, today), [requests, settings, holidays, leaveProfile, today]);
+  const s = useMemo(() => computeLeaveStats({ requests, settings, holidays, profile: leaveProfile, policies }, today), [requests, settings, holidays, leaveProfile, policies, today]);
 
   const days = (n: number) => `${formatDays(n)} ${n === 1 ? "day" : "days"}`;
 

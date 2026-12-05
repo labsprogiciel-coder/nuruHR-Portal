@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatLong, formatShort } from "@/lib/dates";
 import { DEDUCTED, maternityEnd } from "@/lib/labour-code";
 import { countedDays, formatDays, LEAVE_COLORS, LEAVE_TYPES, overlappingRequest, plural, type LeaveStats } from "@/lib/leave";
+import { sickTiersOn } from "@/lib/policies";
 import { requestsOf, requestSickPay, sickSplitLabel } from "@/lib/sick-pay";
 import type { Employee, LeaveType, TeamRequest } from "@/lib/types";
 import { unpaidLeaveCheck, unpaidLeaveHint } from "@/lib/unpaid-leave";
@@ -78,6 +79,7 @@ function AddLeaveForm({
 }) {
   const record = useAppStore((s) => s.recordLeave);
   const holidays = useAppStore((s) => s.holidays);
+  const policies = useAppStore((s) => s.policies);
   const [who, setWho] = useState(employee?.id ?? "");
   const [type, setType] = useState<LeaveType>("Annual leave");
   const [from, setFrom] = useState(start);
@@ -131,7 +133,7 @@ function AddLeaveForm({
   const available = person ? stats.get(person.id)?.available : undefined;
   const over = DEDUCTED[type] && available !== undefined && days > available;
   // How sick leave would be paid under art. 113, after their other sick leave that year
-  const sickPay = type === "Sick" && person && valid ? requestSickPay(requestsOf(requests, person.id), person.startDate, { from, to }) : null;
+  const sickPay = type === "Sick" && person && valid ? requestSickPay(requestsOf(requests, person.id), person.startDate, { from, to }, undefined, sickTiersOn(policies)) : null;
 
   return (
     <form

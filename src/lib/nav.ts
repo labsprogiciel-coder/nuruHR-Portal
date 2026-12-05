@@ -21,6 +21,7 @@ const HR_GROUP: NavGroup = {
     { href: "/admin/employees", label: "Employees", icon: "nav-personal" },
     { href: "/admin/payroll", label: "Payroll", icon: "nav-withdrawal" },
     { href: "/admin/assets", label: "Equipment", icon: "nav-assets" },
+    { href: "/admin/policies", label: "Policies", icon: "nav-documents" },
   ],
 };
 

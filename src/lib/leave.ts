@@ -1,6 +1,7 @@
 import { isWeekend, rangeKeys } from "./dates";
 import { annualEntitlement, COUNTED_IN, DEDUCTED, FAMILY_EVENT_DAYS, YOUNG_MOTHER_DAYS_PER_CHILD, type YoungMotherFacts } from "./labour-code";
-import type { AppState, EventColor, Holiday, LeaveRequest, LeaveType, Profile } from "./types";
+import { leaveYearRules, rulesAt } from "./policies";
+import type { AppState, EventColor, Holiday, LeaveRequest, LeaveType, PolicyVersion, Profile, Settings } from "./types";
 
 export const LEAVE_TYPES: LeaveType[] = [
   "Annual leave",
@@ -133,8 +134,13 @@ export type LeaveStats = {
 /** Who the balance is for: their start date and, for the young-mother bonus, sex, birth date and dependent children. */
 export type LeaveProfile = Partial<Pick<Profile, "startDate">> & YoungMotherFacts;
 
+/**
+ * Someone's leave balance on `today`. The days a year are the leave policy's in force on 1 January
+ * of the year, the seniority steps the policy's in force on `today` (see policies.ts); with no
+ * `policies`, the statutory rules. `settings.carryoverDays` is their carry-over.
+ */
 export function computeLeaveStats(
-  s: Pick<AppState, "requests" | "settings" | "holidays"> & { profile?: LeaveProfile },
+  s: Pick<AppState, "requests" | "holidays"> & { settings: Pick<Settings, "carryoverDays">; profile?: LeaveProfile; policies?: readonly PolicyVersion[] },
   today: string,
 ): LeaveStats {
   const year = today.slice(0, 4);
@@ -151,7 +157,9 @@ export function computeLeaveStats(
   const upcoming = sum(approved.filter((r) => r.from >= today));
   const familyUsed = counted.filter((r) => r.type === "Family event").reduce((a, r) => a + r.days, 0);
   // Approved Child care and Spouse care leave reduces the allowance and seniority (art. 109)
-  const entitlement = annualEntitlement(s.settings.contractDays, s.profile?.startDate, today, s.profile, s.requests);
+  const yearly = leaveYearRules(s.policies, today).annualDays;
+  const seniorityExtra = rulesAt(s.policies, today).leave.seniorityExtra;
+  const entitlement = annualEntitlement(yearly, s.profile?.startDate, today, s.profile, s.requests, seniorityExtra);
   const total = entitlement.total + s.settings.carryoverDays;
   return {
     available: Math.max(0, total - used - pendingDays),

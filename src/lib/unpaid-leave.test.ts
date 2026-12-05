@@ -250,7 +250,7 @@ describe("art. 109: suspensions don't earn paid leave or seniority", () => {
     const stats = computeLeaveStats(
       {
         requests: [req(spouse, 57), req(r("Annual leave", "2026-06-01", "2026-06-05"), 5)],
-        settings: { contractDays: 30, carryoverDays: 0 } as never,
+        settings: { carryoverDays: 0 },
         holidays: [],
         profile: { startDate: "2015-01-01" },
       },

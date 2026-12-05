@@ -1,8 +1,6 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { PlusIcon, Trash2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -12,7 +10,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SHORTCUTS } from "@/components/shell/keyboard-shortcuts";
 import { formatWeekday, MONTHS } from "@/lib/dates";
@@ -31,6 +28,7 @@ import {
   YOUNG_MOTHER_DAYS_PER_CHILD,
 } from "@/lib/labour-code";
 import { computeLeaveStats, entitlementBonuses, formatDays } from "@/lib/leave";
+import { leaveYearRules } from "@/lib/policies";
 import { cn } from "@/lib/utils";
 import { useToday } from "@/hooks/use-today";
 import { useLeaveProfile } from "@/hooks/use-leave-profile";
@@ -43,11 +41,6 @@ export function HolidaysDialog({ open, onClose }: BaseProps) {
   const router = useRouter();
   const today = useToday();
   const holidays = useAppStore((s) => s.holidays);
-  const addHoliday = useAppStore((s) => s.addHoliday);
-  const removeHoliday = useAppStore((s) => s.removeHoliday);
-  const [adding, setAdding] = useState(false);
-  const [date, setDate] = useState("");
-  const [name, setName] = useState("");
 
   const year = today.slice(0, 4);
   const list = holidays.filter((h) => h.date.startsWith(year));
@@ -67,7 +60,7 @@ export function HolidaysDialog({ open, onClose }: BaseProps) {
             {list.map((h) => {
               const past = h.date < today;
               return (
-                <li key={h.id} className="group flex items-center gap-1">
+                <li key={h.id}>
                   <button
                     type="button"
                     onClick={() => {
@@ -76,7 +69,7 @@ export function HolidaysDialog({ open, onClose }: BaseProps) {
                       router.push("/time-off");
                     }}
                     className={cn(
-                      "flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors duration-150 hover-fine:bg-hover",
+                      "flex w-full min-w-0 items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors duration-150 hover-fine:bg-hover",
                       past && "opacity-55",
                     )}
                   >
@@ -95,48 +88,25 @@ export function HolidaysDialog({ open, onClose }: BaseProps) {
                       <span className="t-12 shrink-0 rounded-md bg-brand-tint px-1.5 py-1 text-brand">Next up</span>
                     )}
                   </button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Remove ${h.name}`}
-                    className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                    onClick={() => removeHoliday(h.id)}
-                  >
-                    <Trash2Icon />
-                  </Button>
                 </li>
               );
             })}
           </ul>
         </ScrollArea>
-        {adding ? (
-          <form
-            className="grid grid-cols-[1fr_1.3fr_auto] gap-2 max-sm:grid-cols-[1fr_auto] max-sm:[&>*:first-child]:col-span-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!date || !name.trim()) return;
-              addHoliday(date, name.trim());
-              setDate("");
-              setName("");
-              setAdding(false);
+        <DialogFooter className="-mx-5 -mb-5 bg-app px-5 py-3">
+          {/* Holidays are added and removed in Policies (PRO-262) */}
+          <Button
+            onClick={() => {
+              onClose();
+              router.push("/admin/policies/holidays");
             }}
           >
-            <Input type="date" required value={date} onChange={(e) => setDate(e.target.value)} aria-label="Holiday date" />
-            <Input required placeholder="Holiday name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-            <Button type="submit" variant="brand">
-              Add
-            </Button>
-          </form>
-        ) : (
-          <DialogFooter className="-mx-5 -mb-5 bg-app px-5 py-3">
-            <Button onClick={() => setAdding(true)}>
-              <PlusIcon /> Add holiday
-            </Button>
-            <Button variant="brand" onClick={onClose}>
-              Done
-            </Button>
-          </DialogFooter>
-        )}
+            Edit in Policies
+          </Button>
+          <Button variant="brand" onClick={onClose}>
+            Done
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -147,8 +117,9 @@ export function PolicyDialog({ open, onClose }: BaseProps) {
   const requests = useAppStore((s) => s.requests);
   const settings = useAppStore((s) => s.settings);
   const holidays = useAppStore((s) => s.holidays);
+  const policies = useAppStore((s) => s.policies);
   const leaveProfile = useLeaveProfile();
-  const stats = computeLeaveStats({ requests, settings, holidays, profile: leaveProfile }, today);
+  const stats = computeLeaveStats({ requests, settings, holidays, profile: leaveProfile, policies }, today);
   const total = stats.contract + stats.carryover;
   const used = total - stats.available - stats.pendingDays;
 
@@ -171,7 +142,7 @@ export function PolicyDialog({ open, onClose }: BaseProps) {
     },
     {
       title: "Unpaid leave",
-      body: `None of it comes off your balance, but it isn’t paid. Child care: ${CHILD_CARE_MONTHS} months to look after your child, renewable once, asked a month ahead; a year, renewable once and without notice, if the child is seriously ill (art. 184). Spouse care: up to ${SPOUSE_CARE_MONTHS} months to assist a sick spouse, renewable once (art. 109). Neither counts as service for seniority or paid leave, so your allowance goes down by ${formatDays(settings.contractDays / 12)} days per 30 days off. Training or event: up to ${TRAINING_EVENT_DAYS} working days a year for official training, a public-interest association or representing Burkina Faso (art. 186). Workers under ${UNDER_18_AGE_LIMIT} can take ${UNDER_18_UNPAID_DAYS} calendar days a year on top of paid leave (art. 180).`,
+      body: `None of it comes off your balance, but it isn’t paid. Child care: ${CHILD_CARE_MONTHS} months to look after your child, renewable once, asked a month ahead; a year, renewable once and without notice, if the child is seriously ill (art. 184). Spouse care: up to ${SPOUSE_CARE_MONTHS} months to assist a sick spouse, renewable once (art. 109). Neither counts as service for seniority or paid leave, so your allowance goes down by ${formatDays(leaveYearRules(policies, today).annualDays / 12)} days per 30 days off. Training or event: up to ${TRAINING_EVENT_DAYS} working days a year for official training, a public-interest association or representing Burkina Faso (art. 186). Workers under ${UNDER_18_AGE_LIMIT} can take ${UNDER_18_UNPAID_DAYS} calendar days a year on top of paid leave (art. 180).`,
     },
     {
       title: "Approval",

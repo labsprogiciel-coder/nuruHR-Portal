@@ -3,7 +3,7 @@
 import { toast } from "sonner";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import { formatShort, monthName, rangeKeys, toKey } from "@/lib/dates";
+import { formatLong, formatShort, monthName, rangeKeys, toKey } from "@/lib/dates";
 import { countedDays, durationLabel, LEAVE_COLORS, overlappingRequest, WORKDAY_MINUTES } from "@/lib/leave";
 import { placeholderDependents, withDerivedCounts } from "@/lib/family";
 import { createSeed, STATE_VERSION, withSeedPayouts } from "@/lib/seed";
@@ -13,6 +13,40 @@ import { fixedTermCount, maternityExtension, nextFixedTermFrom } from "@/lib/lab
 import { cnssDeclarationError, withAssumedDeclarations, type CnssDeclarationKind } from "@/lib/cnss-declarations";
 import { hasLeaveAllowance, leaveAllowanceError, withAssumedAllowances } from "@/lib/leave-allowance";
 import { payDateError } from "@/lib/pay-deadlines";
+import { isPreparer, preparerNames } from "@/lib/policy-view";
+import {
+  applyVerification,
+  baseRules,
+  boundedCarryover,
+  carryoverCap,
+  carryVerification,
+  cloneRules,
+  defaultEffectiveFrom,
+  effectiveDateProblem,
+  firstVersion,
+  monthEnd,
+  nextVersionNumber,
+  openDraft,
+  submitProblems,
+  validatePolicy,
+  versionAt,
+  versionNumberAt,
+  type VerificationInput,
+} from "@/lib/policies";
+
+/**
+ * A patch whose carry-over is kept between 0 and the leave policy's cap for the current leave
+ * year (the value already on file is kept). Warns when it had to lower it.
+ */
+function withCarryoverCap<T extends { carryoverDays?: number }>(patch: T, onFile: number | undefined, policies: PolicyVersion[]): T {
+  if (patch.carryoverDays === undefined) return patch;
+  const cap = carryoverCap(policies, toKey(new Date()));
+  const carryoverDays = boundedCarryover(patch.carryoverDays, onFile, cap);
+  if (carryoverDays !== patch.carryoverDays) {
+    toast.warning("Carry-over capped", { description: `The leave policy allows between 0 and ${cap} days: ${carryoverDays} kept.` });
+  }
+  return { ...patch, carryoverDays };
+}
 
 /** A recorded leave allowance is in the pay register (art. 221): its request is final. */
 const ALLOWANCE_LOCKED = "Its leave allowance is recorded in the pay register.";
@@ -34,9 +68,12 @@ import type {
   LeaveType,
   PayrollInput,
   PayrollRun,
+  PolicyRules,
+  PolicyVersion,
   Profile,
   Settings,
   TimeEntry,
+  VerificationBlock,
   WithdrawalMethod,
 } from "@/lib/types";
 
@@ -165,6 +202,27 @@ type Actions = {
   updateMaternity: (id: string, patch: { birthDate?: string; to?: string }) => boolean;
   addHoliday: (date: string, name: string) => void;
   removeHoliday: (id: string) => void;
+  // policies (PRO-262): one open draft at a time, see policies.ts
+  /** The open draft (being prepared or waiting for approval), or a new one copied from the latest published rules. */
+  startPolicyDraft: () => PolicyVersion;
+  /**
+   * Changes the open draft, starting one if there is none. A draft waiting for approval goes back
+   * to draft (it has to be sent again). Payroll blocks that change lose their verification.
+   */
+  updatePolicyDraft: (patch: { rules?: PolicyRules; effectiveFrom?: string; reason?: string }) => PolicyVersion;
+  /** Drops the open draft; it stays in the history as discarded. */
+  discardPolicyDraft: () => void;
+  /** Sends the draft for approval with `reason`. Returns false, changing nothing, when refused (see submitProblems). */
+  submitPolicyDraft: (reason: string) => boolean;
+  /**
+   * Publishes a pending draft. The approver is picked, not signed in, and must differ from whoever
+   * prepared it; the effective date is checked again. Returns false, changing nothing, when refused.
+   */
+  approvePolicyDraft: (id: string, approvedBy: string) => boolean;
+  /** Sends a pending draft back to draft with a note. Returns false when refused. */
+  declinePolicyDraft: (id: string, by: string, note: string) => boolean;
+  /** Records who checked a payroll block of the version in force today, against what, and when. Metadata only. */
+  setVerification: (block: VerificationBlock, input: VerificationInput) => boolean;
   // notifications
   notify: (n: Omit<AppNotification, "id" | "createdAt" | "read">) => void;
   markNotificationRead: (id: string) => void;
@@ -274,12 +332,17 @@ export function migrateSaved(next: Partial<AppState>, version: number, today = t
   const saved = version < 16 ? withAssumedDeclarations(fixedTerms) : fixedTerms;
   const dependents = next.dependents ?? placeholderDependents(saved, new Date().toISOString());
   const team = withDerivedCounts(saved, dependents);
+  // v17: the rules in use become policy v1, with the yearly allowance that was in Settings
+  const { contractDays, ...settings } = (next.settings ?? {}) as Settings & { contractDays?: number };
+  const policies =
+    next.policies ?? [firstVersion({ contractDays, payrollRuns: next.payrollRuns, preparedBy: next.profile?.name || "HR", at: `${today}T00:00:00.000Z` })];
   // Months already closed keep their frozen payslips; only months saved without any get them
   const payrollRuns = freezeRuns(
     next.payrollRuns ?? {},
     team,
     allRequests({ requests: next.requests ?? [], teamRequests: next.teamRequests ?? [] }),
     next.holidays ?? [],
+    policies,
   );
   // v16: annual leave that started before today is assumed to have had its allowance paid the day
   // before, at the minimum, so old data doesn't show as late. Paid months keep their paidAt.
@@ -288,6 +351,8 @@ export function migrateSaved(next: Partial<AppState>, version: number, today = t
   const teamRequests = next.teamRequests ?? [];
   return {
     ...next,
+    ...(next.settings ? { settings } : {}),
+    policies,
     team,
     dependents,
     payrollInputs: next.payrollInputs ?? {},
@@ -393,6 +458,7 @@ const TRACKED = [
   "payrollInputs",
   "advances",
   "dependents",
+  "policies",
 ] as const satisfies readonly (keyof AppState)[];
 type TrackedKey = (typeof TRACKED)[number];
 type Snapshot = Pick<AppState, TrackedKey>;
@@ -422,6 +488,7 @@ const KEY_LABELS: Record<TrackedKey, string> = {
   payrollInputs: "Payroll",
   advances: "Salary advances",
   dependents: "Family",
+  policies: "Policies",
 };
 
 function snapshotOf(state: AppState): Snapshot {
@@ -438,12 +505,35 @@ function labelFor(keys: TrackedKey[]): string {
   return [...new Set(keys.map((k) => KEY_LABELS[k]))].join(" & ");
 }
 
+/** Publication notices withdrawn by an undo, by policy id, so a redo can put them back. */
+const withdrawnNotices = new Map<string, AppNotification>();
+
+/**
+ * Notifications aren't tracked by undo, but a "Policy vN published" notice must not outlive the
+ * publication: undoing it withdraws the notice, redoing it brings the notice back.
+ */
+function syncPolicyNotices() {
+  const s = useAppStore.getState();
+  const published = new Set(s.policies.filter((v) => v.status === "published").map((v) => v.id));
+  const kept = s.notifications.filter((n) => {
+    if (!n.policyId || published.has(n.policyId)) return true;
+    withdrawnNotices.set(n.policyId, n);
+    return false;
+  });
+  const back = [...withdrawnNotices.entries()].filter(([id]) => published.has(id) && !kept.some((n) => n.policyId === id));
+  for (const [id] of back) withdrawnNotices.delete(id);
+  if (kept.length !== s.notifications.length || back.length) {
+    useAppStore.setState({ notifications: [...back.map(([, n]) => n), ...kept].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) });
+  }
+}
+
 /** Reverts the last recorded change. Returns what was undone, or null. */
 export function undo(): string | null {
   const entry = past.pop();
   if (!entry) return null;
   future.push({ snapshot: snapshotOf(useAppStore.getState()), label: entry.label });
   useAppStore.setState(entry.snapshot);
+  syncPolicyNotices();
   return entry.label;
 }
 
@@ -453,6 +543,7 @@ export function redo(): string | null {
   if (!entry) return null;
   past.push({ snapshot: snapshotOf(useAppStore.getState()), label: entry.label });
   useAppStore.setState(entry.snapshot);
+  syncPolicyNotices();
   return entry.label;
 }
 
@@ -693,8 +784,10 @@ export const useAppStore = create<AppStore>()(
       validatePayroll: (month, lines) => {
         // Months close in order (see nextMonthToValidate)
         if (!canValidateMonth(get().payrollRuns, month)) return;
+        // The month keeps the policy version its payslips were computed with (in force on its last day)
+        const rulesVersion = versionNumberAt(get().policies, monthEnd(month));
         set((s) => ({
-          payrollRuns: { ...s.payrollRuns, [month]: { month, status: "validated", validatedAt: new Date().toISOString(), lines } },
+          payrollRuns: { ...s.payrollRuns, [month]: { month, status: "validated", validatedAt: new Date().toISOString(), lines, rulesVersion } },
         }));
         toast.success("Payroll validated", { description: `${monthName(month + "-01")} ${month.slice(0, 4)} is ready to pay` });
       },
@@ -842,15 +935,18 @@ export const useAppStore = create<AppStore>()(
                 : { ...x, issue: undefined },
           ),
         })),
-      addEmployee: (e) => {
+      addEmployee: (input) => {
         const id = uid("emp");
+        const e = withCarryoverCap(input, undefined, get().policies);
         set((s) => ({ team: [...s.team, withFixedTerms({ ...e, id, initials: initialsOf(e.name), dependents: 0 })] }));
         toast.success(`${e.name} added`, { description: `${e.jobTitle} · starts ${formatShort(e.startDate)}` });
         return id;
       },
-      updateEmployee: (id, patch) => {
+      updateEmployee: (id, input) => {
         const e = get().team.find((x) => x.id === id);
         if (!e) return;
+        // The carry-over stays within the leave policy's cap (the signed-in user's own is in settings)
+        const patch = withCarryoverCap(input, id === ME ? get().settings.carryoverDays : e.carryoverDays, get().policies);
         // The dependent count is derived from the family register, never edited here
         // A CDD's contract end follows its history (see withFixedTerms)
         const next = withFixedTerms({ ...e, ...patch, initials: patch.name ? initialsOf(patch.name) : e.initials, dependents: e.dependents }, e);
@@ -862,6 +958,8 @@ export const useAppStore = create<AppStore>()(
           return {
             team,
             profile: { ...s.profile, name, initials: initialsOf(name), email, phone, jobTitle, department, manager, location, startDate, birthday: birthDate ?? "" },
+            // Their own carry-over is the one their balance reads (settings), edited from their file
+            ...(patch.carryoverDays !== undefined ? { settings: { ...s.settings, carryoverDays: patch.carryoverDays } } : {}),
           };
         });
         toast.success("Employee file updated", { description: next.name });
@@ -980,6 +1078,115 @@ export const useAppStore = create<AppStore>()(
       },
       removeHoliday: (id) => set((s) => ({ holidays: s.holidays.filter((h) => h.id !== id) })),
 
+      // ------------------------------------------------------------ policies
+      startPolicyDraft: () => {
+        const s = get();
+        const open = openDraft(s.policies);
+        if (open) return open;
+        const draft: PolicyVersion = {
+          id: uid("pol"),
+          version: nextVersionNumber(s.policies),
+          status: "draft",
+          effectiveFrom: defaultEffectiveFrom(toKey(new Date())),
+          rules: cloneRules(baseRules(s.policies)),
+          preparedBy: s.profile.name,
+          preparedById: ME,
+          preparedAt: new Date().toISOString(),
+        };
+        set((st) => ({ policies: [...st.policies, draft] }));
+        return draft;
+      },
+      updatePolicyDraft: (patch) => {
+        const draft = get().startPolicyDraft();
+        const others = get().policies.filter((v) => v.id !== draft.id);
+        const next: PolicyVersion = {
+          ...draft,
+          ...(patch.rules ? { rules: carryVerification(cloneRules(patch.rules), baseRules(others)) } : {}),
+          ...(patch.effectiveFrom !== undefined ? { effectiveFrom: patch.effectiveFrom } : {}),
+          ...(patch.reason !== undefined ? { reason: patch.reason } : {}),
+          // Changed while waiting for approval: it has to be sent again
+          status: "draft",
+          submittedAt: undefined,
+        };
+        set((st) => ({ policies: st.policies.map((v) => (v.id === draft.id ? next : v)) }));
+        return next;
+      },
+      discardPolicyDraft: () => {
+        const draft = openDraft(get().policies);
+        if (!draft) return;
+        set((st) => ({ policies: st.policies.map((v) => (v.id === draft.id ? { ...v, status: "discarded" } : v)) }));
+        toast(`Draft v${draft.version} discarded`);
+      },
+      submitPolicyDraft: (reason) => {
+        const s = get();
+        const draft = openDraft(s.policies);
+        if (!draft || draft.status !== "draft") return false;
+        const problems = submitProblems(draft, { today: toKey(new Date()), versions: s.policies, payrollRuns: s.payrollRuns }, reason);
+        if (problems.length) {
+          toast.error("This draft can't be sent yet", { description: problems[0] });
+          return false;
+        }
+        const sent: PolicyVersion = { ...draft, status: "pending", reason: reason.trim(), submittedAt: new Date().toISOString() };
+        set((st) => ({ policies: st.policies.map((v) => (v.id === draft.id ? sent : v)) }));
+        toast.success(`Policy v${draft.version} sent for approval`, { description: `From ${formatLong(draft.effectiveFrom)}` });
+        return true;
+      },
+      approvePolicyDraft: (id, approvedBy) => {
+        const s = get();
+        const v = s.policies.find((x) => x.id === id);
+        const approver = approvedBy.trim();
+        if (!v || v.status !== "pending" || !approver) return false;
+        // The preparer under any of their names (their file may have been renamed since)
+        const people = [...s.team, { id: ME, name: s.profile.name }];
+        if (isPreparer(approver, preparerNames(v, people))) {
+          toast.error("Pick another approver", { description: "Whoever prepared a policy can't approve it too." });
+          return false;
+        }
+        // Checked again: a payroll month may have been validated, or another version published, since it was sent
+        const problem = Object.keys(validatePolicy(v.rules)).length
+          ? "Some figures are below the legal minimum or out of range."
+          : effectiveDateProblem(v, { today: toKey(new Date()), versions: s.policies, payrollRuns: s.payrollRuns });
+        if (problem) {
+          toast.error("This policy can't be published", { description: problem });
+          return false;
+        }
+        const others = s.policies.filter((x) => x.id !== id);
+        const published: PolicyVersion = {
+          ...v,
+          rules: carryVerification(v.rules, baseRules(others)),
+          status: "published",
+          approvedBy: approver,
+          publishedAt: new Date().toISOString(),
+        };
+        set((st) => ({ policies: st.policies.map((x) => (x.id === id ? published : x)) }));
+        const when = formatLong(v.effectiveFrom);
+        toast.success(`Policy v${v.version} published`, { description: `In force from ${when}` });
+        get().notify({ title: `Policy v${v.version} published, in force from ${when}`, body: v.reason ?? "The company's leave and payroll rules changed.", href: "/admin/policies", policyId: v.id });
+        return true;
+      },
+      declinePolicyDraft: (id, by, note) => {
+        const v = get().policies.find((x) => x.id === id);
+        if (!v || v.status !== "pending" || !by.trim() || !note.trim()) return false;
+        const declined: PolicyVersion = { ...v, status: "draft", submittedAt: undefined, declined: { by: by.trim(), note: note.trim(), at: new Date().toISOString() } };
+        set((st) => ({ policies: st.policies.map((x) => (x.id === id ? declined : x)) }));
+        toast.error(`Policy v${v.version} declined`, { description: "It's back to draft with the note." });
+        return true;
+      },
+      setVerification: (block, input) => {
+        const s = get();
+        const today = toKey(new Date());
+        const inForce = versionAt(s.policies, today);
+        const by = input.by.trim();
+        const against = input.against.trim();
+        if (!inForce || !by || !against || !/^\d{4}-\d{2}-\d{2}$/.test(input.on) || input.on > today) return false;
+        // Later versions with the same figures for this block were checked too; the open draft follows
+        const policies = applyVerification(s.policies, today, block, { verified: true, by, against, on: input.on });
+        if (!policies) return false;
+        set({ policies });
+        toast.success("Marked as verified", { description: `${by} · against ${against}` });
+        return true;
+      },
+
       // ------------------------------------------------------------ notifications
       notify: (n) =>
         set((s) => ({
@@ -992,7 +1199,8 @@ export const useAppStore = create<AppStore>()(
 
       // ------------------------------------------------------------ profile & settings
       updateProfile: (patch) => set((s) => ({ profile: { ...s.profile, ...patch } })),
-      updateSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
+      updateSettings: (input) =>
+        set((s) => ({ settings: { ...s.settings, ...withCarryoverCap(input, s.settings.carryoverDays, s.policies) } })),
 
       // ------------------------------------------------------------ documents
       addDocument: (doc) =>
@@ -1125,6 +1333,10 @@ export const useAppStore = create<AppStore>()(
       // (and last day, when they left); approved annual leave that started before the migration
       // date is assumed to have had its allowance paid the day before, at the minimum. Paid months
       // keep their paidAt. Nothing else changes.
+      // v17 versions the company rules (PRO-262): the yearly allowance in Settings (never below 30)
+      // and the statutory rest become policy v1, published from 1 January 2026 (or the first
+      // payroll month, if earlier). Settings lose contractDays. Closed months keep their payslips
+      // and get no rulesVersion ("rules before versioning").
       migrate: (persisted, version) => {
         const next: Partial<AppState> = migrateBefore8(persisted as AppState, version);
         return migrateSaved(next, version);

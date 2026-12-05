@@ -39,7 +39,6 @@ import {
   computePayslip,
   nextMonthToValidate,
   normalizeSlip,
-  PAYROLL_RULES,
   payrollTotals,
   repaidBefore,
   type Payslip,
@@ -58,10 +57,12 @@ import {
   payoutError,
   type PayoutBatch,
 } from "@/lib/payouts";
+import { isVerified, monthEnd, payrollRulesFor, runRules, sickTiersOn, versionLabel, versionNumberAt } from "@/lib/policies";
+import { verificationSentence } from "@/lib/policy-view";
 import { requestsOf, sickMonth, type SickSplit } from "@/lib/sick-pay";
 import { employedIn, employmentEnd, monthShare } from "@/lib/team";
 import { unpaidLeaveMonth } from "@/lib/unpaid-leave";
-import type { Employee, PayoutMethod, PayrollInput, PayrollRun } from "@/lib/types";
+import type { Employee, PayoutMethod, PayrollInput, PayrollRun, PolicyRules } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { selectWorkspaceName, useAppStore } from "@/stores/app-store";
 import { Card, PageHeader, PageRoot, StatGrid, StatTile } from "@/components/pages/shared/page-chrome";
@@ -100,6 +101,7 @@ export function PayrollPage() {
   const allInputs = useAppStore((s) => s.payrollInputs);
   const advances = useAppStore((s) => s.advances);
   const holidays = useAppStore((s) => s.holidays);
+  const policies = useAppStore((s) => s.policies);
   const validate = useAppStore((s) => s.validatePayroll);
   const reopen = useAppStore((s) => s.reopenPayroll);
   const markPaid = useAppStore((s) => s.markPayrollPaid);
@@ -114,6 +116,9 @@ export function PayrollPage() {
   const run: PayrollRun | undefined = runs[current];
   const status: keyof typeof STATUS = run ? run.status : "draft";
   const inputs = allInputs[current] ?? EMPTY_INPUTS;
+  // A draft month follows the rules in force on its last day; a closed month the ones it was validated with
+  const monthRules = useMemo(() => (run ? runRules(policies, run) : payrollRulesFor(policies, current)), [policies, run, current]);
+  const monthVersion = run ? run.rulesVersion : versionNumberAt(policies, monthEnd(current));
 
   // Advance instalments due this month, from what validated months already withheld.
   const advanceDue = useMemo(() => {
@@ -131,9 +136,10 @@ export function PayrollPage() {
   // Sick days this month past the full-pay allowance of art. 113, from approved sick leave
   const sick = useMemo(() => {
     const by: Record<string, SickSplit> = {};
-    for (const e of everyone) by[e.id] = sickMonth(requestsOf(requests, e.id), e.startDate, current, employmentEnd(e));
+    const tiersOn = sickTiersOn(policies);
+    for (const e of everyone) by[e.id] = sickMonth(requestsOf(requests, e.id), e.startDate, current, employmentEnd(e), tiersOn);
     return by;
-  }, [everyone, requests, current]);
+  }, [everyone, requests, current, policies]);
   // Days of approved unpaid leave this month (art. 180, 184, 186, 109), while employed
   const unpaidLeave = useMemo(() => {
     const by: Record<string, number> = {};
@@ -147,9 +153,9 @@ export function PayrollPage() {
     if (run?.lines) return Object.fromEntries(Object.entries(run.lines).map(([id, s]) => [id, normalizeSlip(s)]));
     const employed = everyone.filter((e) => employedIn(e, current));
     return Object.fromEntries(
-      employed.map((e) => [e.id, computePayslip(e, inputs[e.id], advanceDue[e.id] ?? 0, monthShare(e, current), sick[e.id], unpaidLeave[e.id])]),
+      employed.map((e) => [e.id, computePayslip(e, inputs[e.id], advanceDue[e.id] ?? 0, monthShare(e, current), sick[e.id], unpaidLeave[e.id], monthRules.payroll)]),
     );
-  }, [everyone, run, current, inputs, advanceDue, sick, unpaidLeave]);
+  }, [everyone, run, current, inputs, advanceDue, sick, unpaidLeave, monthRules]);
   // Former employees stay in the months they were paid for
   const staff = everyone.filter((e) => lines[e.id]);
   const totals = payrollTotals(staff.map((e) => lines[e.id]));
@@ -215,7 +221,7 @@ export function PayrollPage() {
               <DropdownMenuContent align="end" className="w-64">
                 <DropdownMenuItem onSelect={exportPayroll}>Payroll summary (CSV)</DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => downloadCsv(`declaration-cnss-${current}.csv`, cnssDeclarationRows(staff, lines))}>
+                <DropdownMenuItem onSelect={() => downloadCsv(`declaration-cnss-${current}.csv`, cnssDeclarationRows(staff, lines, monthRules.payroll.cnss))}>
                   CNSS declaration (CSV)
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => downloadCsv(`declaration-iuts-${current}.csv`, iutsDeclarationRows(staff, lines))}>
@@ -255,10 +261,14 @@ export function PayrollPage() {
         <p className="t-12 flex items-start gap-2 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-tint)] px-3 py-2.5 leading-[1.45] text-fg">
           <InfoIcon className="mt-px size-3.5 shrink-0 text-[var(--status-warning)]" />
           <span>
-            Base salary, allowances, overtime, bonuses, unpaid absence, sick leave past the art. 113 allowance, unpaid leave and advance repayments. CNSS rates are confirmed; the IUTS scale, the
-            allowance exemptions and the overtime premiums still need checking with your accountant (the Labour Code leaves overtime rates to a regulation, art. 155).{" "}
+            Base salary, allowances, overtime, bonuses, unpaid absence, sick leave past the art. 113 allowance, unpaid leave and advance repayments. {verificationSentence(monthRules)} The
+            Labour Code leaves overtime rates to a regulation (art. 155). Payroll rules {versionLabel(monthVersion)} ·{" "}
+            <Link href="/admin/policies/payroll" className="text-brand underline">
+              see rules
+            </Link>{" "}
+            ·{" "}
             <button type="button" className="text-brand underline" onClick={() => setRulesOpen(true)}>
-              See the rules used
+              Rules used this month
             </button>
           </span>
         </p>
@@ -356,12 +366,14 @@ export function PayrollPage() {
         share={open ? monthShare(open, current) : 1}
         sick={open ? sick[open.id] : undefined}
         unpaidLeave={open ? unpaidLeave[open.id] : 0}
+        rules={monthRules}
+        rulesVersion={monthVersion}
         editable={status === "draft"}
         month={current}
         company={company}
         onClose={() => setOpen(null)}
       />
-      <RulesDialog open={rulesOpen} onClose={() => setRulesOpen(false)} />
+      <RulesDialog open={rulesOpen} rules={monthRules} rulesVersion={monthVersion} onClose={() => setRulesOpen(false)} />
       <AlertDialog open={!!confirming} onOpenChange={(v) => !v && setConfirming(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -590,6 +602,8 @@ function PayslipDialog({
   share,
   sick,
   unpaidLeave,
+  rules,
+  rulesVersion,
   editable,
   month,
   company,
@@ -605,6 +619,9 @@ function PayslipDialog({
   sick: SickSplit | undefined;
   /** This month's days of approved unpaid leave, for a draft month */
   unpaidLeave: number;
+  /** The month's payroll rules (policies.ts) and their version; undefined: validated before versioning */
+  rules: PolicyRules;
+  rulesVersion: number | undefined;
   editable: boolean;
   month: string;
   company: string;
@@ -624,11 +641,12 @@ function PayslipDialog({
     bonus: num(draft.bonus) || undefined,
     overtime15: num(draft.overtime15) || undefined,
     overtime35: num(draft.overtime35) || undefined,
-    absenceDays: Math.min(PAYROLL_RULES.time.daysPerMonth, num(draft.absenceDays)) || undefined,
+    absenceDays: Math.min(rules.payroll.time.daysPerMonth, num(draft.absenceDays)) || undefined,
     note: draft.note.trim() || undefined,
   };
-  const s = e && slip ? (editable ? computePayslip(e, parsed, advanceDue, share, sick, unpaidLeave) : slip) : null;
-  const { cnss, iuts } = PAYROLL_RULES;
+  const s = e && slip ? (editable ? computePayslip(e, parsed, advanceDue, share, sick, unpaidLeave, rules.payroll) : slip) : null;
+  const { cnss, iuts, time } = rules.payroll;
+  const provisional = !isVerified(rules, "iuts");
   const changed = JSON.stringify(parsed) !== JSON.stringify(toParsed(input));
 
   return (
@@ -664,10 +682,10 @@ function PayslipDialog({
                   <Field label="Bonus (FCFA)" htmlFor="pi-bonus">
                     <Input id="pi-bonus" type="number" inputMode="numeric" min={0} step={1} placeholder="0" className="tabular-nums" value={draft.bonus} onChange={(ev) => set("bonus", ev.target.value)} />
                   </Field>
-                  <Field label={`Overtime +${pct(PAYROLL_RULES.time.overtime.first)} (h)`} htmlFor="pi-ot15">
+                  <Field label={`Overtime +${pct(time.overtime.first)} (h)`} htmlFor="pi-ot15">
                     <Input id="pi-ot15" type="number" inputMode="decimal" min={0} step={0.5} placeholder="0" className="tabular-nums" value={draft.overtime15} onChange={(ev) => set("overtime15", ev.target.value)} />
                   </Field>
-                  <Field label={`Overtime +${pct(PAYROLL_RULES.time.overtime.beyond)} (h)`} htmlFor="pi-ot35">
+                  <Field label={`Overtime +${pct(time.overtime.beyond)} (h)`} htmlFor="pi-ot35">
                     <Input id="pi-ot35" type="number" inputMode="decimal" min={0} step={0.5} placeholder="0" className="tabular-nums" value={draft.overtime35} onChange={(ev) => set("overtime35", ev.target.value)} />
                   </Field>
                   <Field label="Unpaid days" htmlFor="pi-absence">
@@ -676,7 +694,7 @@ function PayslipDialog({
                       type="number"
                       inputMode="decimal"
                       min={0}
-                      max={PAYROLL_RULES.time.daysPerMonth}
+                      max={time.daysPerMonth}
                       step={0.5}
                       placeholder="0"
                       className="tabular-nums"
@@ -710,7 +728,7 @@ function PayslipDialog({
             <SlipSection
               rows={[
                 [`CNSS (${pct(cnss.employee)})`, `− ${formatMoney(s.cnssEmployee)}`],
-                ["IUTS withheld", `− ${formatMoney(s.iuts)}`],
+                [provisional ? "IUTS withheld (provisional)" : "IUTS withheld", `− ${formatMoney(s.iuts)}`],
                 ["Net salary", formatMoney(s.net), s.advance ? undefined : "strong"],
                 ...(s.advance ? ([["Advance repayment", `− ${formatMoney(s.advance)}`], ["To pay", formatMoney(s.toPay), "strong"]] as SlipRow[]) : []),
               ]}
@@ -729,17 +747,24 @@ function PayslipDialog({
                   [`Flat deduction (${pct(e.executive ? iuts.abatement.executive : iuts.abatement.staff)} of base)`, formatMoney(s.abatement)],
                   ["Taxable income", formatMoney(s.taxable)],
                   ...(s.familyReduction ? ([["Family reduction on IUTS", `− ${formatMoney(s.familyReduction)}`]] as SlipRow[]) : []),
-                  ["Employer CNSS (16%)", formatMoney(s.cnssEmployer)],
+                  [`Employer CNSS (${pct(cnss.employer.pension + cnss.employer.family + cnss.employer.workAccidents)})`, formatMoney(s.cnssEmployer)],
                   ["Cost to the company", formatMoney(s.employerCost)],
                 ]}
               />
             </details>
+            <p className="t-12 text-fg-2">
+              Payroll rules {versionLabel(rulesVersion)} ·{" "}
+              <Link href="/admin/policies/payroll" className="text-brand hover-fine:underline">
+                see rules
+              </Link>
+              {provisional ? " · IUTS provisional until its scale is verified" : ""}
+            </p>
             </div>
             <DialogFooter className="m-0 flex-wrap gap-2 border-t border-hairline bg-app px-5 py-3">
               <Button asChild className="mr-auto max-sm:mr-0">
                 <Link href={`/admin/employees/${e.id}`}>Employee file</Link>
               </Button>
-              <Button onClick={() => printPayslip(e, s, month, company)}>
+              <Button onClick={() => printPayslip(e, s, month, company, rules)}>
                 <PrinterIcon /> Payslip
               </Button>
               {editable ? (
@@ -796,17 +821,23 @@ const toParsed = (i?: PayrollInput): PayrollInput => ({
   note: i?.note?.trim() || undefined,
 });
 
-function RulesDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { cnss, iuts, time } = PAYROLL_RULES;
+function RulesDialog({ open, rules, rulesVersion, onClose }: { open: boolean; rules: PolicyRules; rulesVersion: number | undefined; onClose: () => void }) {
+  const { cnss, iuts, time } = rules.payroll;
+  const status = (block: "cnss" | "iuts" | "time") => (isVerified(rules, block) ? "confirmed" : "to verify");
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] gap-4 overflow-y-auto p-5 sm:max-w-[520px]">
         <DialogHeader className="gap-1.5">
           <DialogTitle className="t-16">Payroll rules used</DialogTitle>
-          <DialogDescription className="t-14">Burkina Faso, private sector. Set in src/lib/payroll.ts.</DialogDescription>
+          <DialogDescription className="t-14">
+            Burkina Faso, private sector. Payroll rules {versionLabel(rulesVersion)} ·{" "}
+            <Link href="/admin/policies/payroll" className="text-brand hover-fine:underline">
+              see rules
+            </Link>
+          </DialogDescription>
         </DialogHeader>
         <section className="grid gap-1.5">
-          <h3 className="t-14 text-fg">CNSS · confirmed</h3>
+          <h3 className="t-14 text-fg">CNSS · {status("cnss")}</h3>
           <p className="t-14 leading-[1.45] text-fg-2">
             Employee {pct(cnss.employee)}; employer {pct(cnss.employer.pension + cnss.employer.family + cnss.employer.workAccidents)} (pension{" "}
             {pct(cnss.employer.pension)}, family benefits {pct(cnss.employer.family)}, work accidents {pct(cnss.employer.workAccidents)}), on the
@@ -814,7 +845,7 @@ function RulesDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
           </p>
         </section>
         <section className="grid gap-1.5">
-          <h3 className="t-14 text-fg">IUTS · to verify</h3>
+          <h3 className="t-14 text-fg">IUTS · {status("iuts")}</h3>
           <p className="t-14 leading-[1.45] text-fg-2">
             Taxable income = gross − the exempt part of allowances − employee CNSS − a flat deduction of {pct(iuts.abatement.staff)} of base salary (
             {pct(iuts.abatement.executive)} for executives), rounded down to the hundred. Family reduction: {iuts.familyReduction.slice(1).map(pct).join(" / ")} of the
@@ -825,8 +856,8 @@ function RulesDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
             {iuts.brackets.map(([upper, rate], i) => {
               const from = i === 0 ? 0 : iuts.brackets[i - 1][0];
               return (
-                <li key={upper} className="flex justify-between">
-                  <span>{upper === Infinity ? `Above ${formatMoney(from)}` : `${formatMoney(from)} – ${formatMoney(upper)}`}</span>
+                <li key={i} className="flex justify-between">
+                  <span>{upper === null ? `Above ${formatMoney(from ?? 0)}` : `${formatMoney(from ?? 0)} – ${formatMoney(upper)}`}</span>
                   <span>{pct(rate)}</span>
                 </li>
               );
@@ -834,9 +865,8 @@ function RulesDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
           </ul>
           <p className="t-14 leading-[1.45] text-fg-2">
             Not taxed:{" "}
-            {ALLOWANCES.filter((a) => iuts.exempt[a.kind])
-              .map((a) => {
-                const r = iuts.exempt[a.kind]!;
+            {ALLOWANCES.flatMap((a) => (a.kind === "other" ? [] : [{ ...a, r: iuts.exempt[a.kind] }]))
+              .map(({ r, ...a }) => {
                 return `${a.label.toLowerCase()} allowance up to ${pct(r.share)} of base salary (at most ${formatMoney(r.cap)})`;
               })
               .join("; ")}
@@ -844,7 +874,7 @@ function RulesDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
           </p>
         </section>
         <section className="grid gap-1.5">
-          <h3 className="t-14 text-fg">Overtime and absence · to verify</h3>
+          <h3 className="t-14 text-fg">Overtime and absence · {status("time")}</h3>
           <p className="t-14 leading-[1.45] text-fg-2">
             Hourly rate = base salary ÷ {time.monthlyHours} hours (40-hour week). Overtime is paid at +{pct(time.overtime.first)} or +{pct(time.overtime.beyond)}. Each
             unpaid day takes off base salary ÷ {time.daysPerMonth}.
