@@ -65,13 +65,14 @@ function KpiRow() {
   const requests = useAppStore((s) => s.requests);
   const settings = useAppStore((s) => s.settings);
   const holidays = useAppStore((s) => s.holidays);
+  const policies = useAppStore((s) => s.policies);
   const leaveProfile = useLeaveProfile();
   const timeEntries = useAppStore((s) => s.timeEntries);
   const invoices = useAppStore((s) => s.invoices);
 
   const kpis = useMemo(() => {
     const year = today.slice(0, 4);
-    const stats = computeLeaveStats({ requests, settings, holidays, profile: leaveProfile }, today);
+    const stats = computeLeaveStats({ requests, settings, holidays, profile: leaveProfile, policies }, today);
     const thisYear = requests.filter((r) => r.from.startsWith(year));
     const approved = thisYear.filter((r) => r.status === "approved").length;
     const declined = thisYear.filter((r) => r.status === "declined").length;
@@ -93,7 +94,7 @@ function KpiRow() {
       .reduce((a, i) => a + invoiceTotal(i), 0);
 
     return { stats, thisYear, approved, decided, daysOff, daysAhead, minutes, billable, currency, paid, outstanding };
-  }, [requests, settings, holidays, leaveProfile, timeEntries, invoices, today]);
+  }, [requests, settings, holidays, leaveProfile, policies, timeEntries, invoices, today]);
 
   const { stats } = kpis;
   return (

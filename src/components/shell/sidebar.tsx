@@ -129,12 +129,13 @@ export function SidebarBody({ className }: { className?: string }) {
   const pathname = usePathname();
   const activeHref = activePage(pathname)?.href;
   const isActive = (href: string) => href === activeHref;
-  // Leave requests and family declarations waiting for a decision, shown on Approvals
+  // Leave requests, family declarations and policy versions waiting for a decision, shown on Approvals
   const waiting = useAppStore(
     (s) =>
       s.requests.filter((r) => r.status === "pending").length +
       s.teamRequests.filter((r) => r.status === "pending").length +
-      s.dependents.filter((d) => d.status === "declared" && d.declaredBy === "employee").length,
+      s.dependents.filter((d) => d.status === "declared" && d.declaredBy === "employee").length +
+      s.policies.filter((v) => v.status === "pending").length,
   );
 
   return (

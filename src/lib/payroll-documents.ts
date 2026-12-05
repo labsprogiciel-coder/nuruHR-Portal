@@ -1,6 +1,7 @@
-import { ALLOWANCES, PAYROLL_RULES, type Payslip } from "./payroll";
+import { ALLOWANCES, STATUTORY_PAYROLL, type Payslip } from "./payroll";
+import { isVerified, STATUTORY_RULES } from "./policies";
 import { escapeHtml, frenchAmount, frenchMonth, openPrintable } from "./print";
-import type { Employee } from "./types";
+import type { Employee, PayrollPolicy, PolicyRules } from "./types";
 
 const pct = (n: number) => `${String(Math.round(n * 1000) / 10).replace(".", ",")} %`;
 
@@ -27,10 +28,12 @@ function sickLabel(s: NonNullable<Payslip["sick"]>) {
 
 /**
  * The French payslip (bulletin de paie) for one employee and month: earnings, employee
- * deductions, net, advance repayment and net to pay, then the employer's contributions.
+ * deductions, net, advance repayment and net to pay, then the employer's contributions. `rules`
+ * are the ones the month was computed with (runRules or payrollRulesFor in policies.ts): the rates
+ * printed are theirs, and the IUTS is marked provisional while their IUTS block isn't verified.
  */
-export function printPayslip(e: Employee, s: Payslip, month: string, company: string) {
-  const { cnss, iuts } = PAYROLL_RULES;
+export function printPayslip(e: Employee, s: Payslip, month: string, company: string, rules: PolicyRules = STATUTORY_RULES) {
+  const { cnss, iuts } = rules.payroll;
   const earnings: Line[] = [
     [s.share ? `Salaire de base (prorata : ${pct(s.share)} du mois)` : "Salaire de base", s.base],
     ...ALLOWANCES.filter((a) => s.allowances[a.kind]).map((a): Line => [a.french, s.allowances[a.kind]!]),
@@ -81,7 +84,7 @@ export function printPayslip(e: Employee, s: Payslip, month: string, company: st
     </tbody>
   </table>
   <p class="muted">Base imposable IUTS : ${frenchAmount(s.taxable)} FCFA (brut − part exonérée des indemnités ${frenchAmount(s.exempt)} − CNSS − abattement forfaitaire de ${pct(e.executive ? iuts.abatement.executive : iuts.abatement.staff)} sur le salaire de base).
-  ${iuts.verified ? "" : "Barème IUTS et exonérations à confirmer avec votre comptable."}</p>
+  ${isVerified(rules, "iuts") ? "" : "IUTS provisoire : barème et exonérations à confirmer avec votre comptable."}</p>
   <p class="muted">À conserver sans limitation de durée.</p>`;
 
   openPrintable(
@@ -104,8 +107,7 @@ export function printPayslip(e: Employee, s: Payslip, month: string, company: st
 }
 
 /** Monthly CNSS return: each employee's contribution base (capped) and the contributions. */
-export function cnssDeclarationRows(staff: Employee[], lines: Record<string, Payslip>): (string | number)[][] {
-  const { cnss } = PAYROLL_RULES;
+export function cnssDeclarationRows(staff: Employee[], lines: Record<string, Payslip>, cnss: PayrollPolicy["cnss"] = STATUTORY_PAYROLL.cnss): (string | number)[][] {
   const rows: (string | number)[][] = [
     ["Nom", "N° CNSS", "Salaire brut", "Assiette plafonnée", "Part salariale", "Pension (patronale)", "Prestations familiales", "Accidents du travail", "Total cotisations"],
   ];

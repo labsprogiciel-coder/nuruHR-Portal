@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatLong, formatShort, parseTime, timeInputValue } from "@/lib/dates";
 import { COUNTED_IN, DEDUCTED, FAMILY_EVENT_DAYS, MATERNITY_WEEKS, maternityEnd } from "@/lib/labour-code";
 import { computeLeaveStats, formatDays, LEAVE_COLORS, LEAVE_TYPES, overlappingRequest } from "@/lib/leave";
+import { sickTiersOn } from "@/lib/policies";
 import { requestSickPay, sickSplitLabel } from "@/lib/sick-pay";
 import type { LeaveRequest, LeaveType } from "@/lib/types";
 import { isUnpaid, unpaidLeaveCheck, unpaidLeaveHint } from "@/lib/unpaid-leave";
@@ -67,6 +68,7 @@ function RequestForm({ requestId, from, onDone }: { requestId?: string; from?: s
   const requests = useAppStore((s) => s.requests);
   const settings = useAppStore((s) => s.settings);
   const holidays = useAppStore((s) => s.holidays);
+  const policies = useAppStore((s) => s.policies);
   const leaveProfile = useLeaveProfile();
   const measure = useAppStore((s) => s.measureRequest);
   const submit = useAppStore((s) => s.submitRequest);
@@ -86,8 +88,8 @@ function RequestForm({ requestId, from, onDone }: { requestId?: string; from?: s
   const legacyMaternity = existing?.type === "Maternity" && !existing.dueDate;
 
   const stats = useMemo(
-    () => computeLeaveStats({ requests: requests.filter((r) => r.id !== requestId), settings, holidays, profile: leaveProfile }, today),
-    [requests, requestId, settings, holidays, leaveProfile, today],
+    () => computeLeaveStats({ requests: requests.filter((r) => r.id !== requestId), settings, holidays, profile: leaveProfile, policies }, today),
+    [requests, requestId, settings, holidays, leaveProfile, policies, today],
   );
   const measured = measure(form);
 
@@ -121,7 +123,7 @@ function RequestForm({ requestId, from, onDone }: { requestId?: string; from?: s
   const remaining = stats.available - deducted;
   // How a sick request would be paid under art. 113, after this year's other sick leave
   const sickPay =
-    form.type === "Sick" && !error ? requestSickPay(requests, leaveProfile.startDate, { from: form.from, to: form.allDay ? form.to : form.from }, requestId) : null;
+    form.type === "Sick" && !error ? requestSickPay(requests, leaveProfile.startDate, { from: form.from, to: form.allDay ? form.to : form.from }, requestId, sickTiersOn(policies)) : null;
 
   return (
     <form

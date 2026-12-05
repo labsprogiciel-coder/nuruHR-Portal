@@ -110,10 +110,11 @@ function StatRow() {
   const requests = useAppStore((s) => s.requests);
   const settings = useAppStore((s) => s.settings);
   const holidays = useAppStore((s) => s.holidays);
+  const policies = useAppStore((s) => s.policies);
   const leaveProfile = useLeaveProfile();
   const timeEntries = useAppStore((s) => s.timeEntries);
 
-  const stats = useMemo(() => computeLeaveStats({ requests, settings, holidays, profile: leaveProfile }, today), [requests, settings, holidays, leaveProfile, today]);
+  const stats = useMemo(() => computeLeaveStats({ requests, settings, holidays, profile: leaveProfile, policies }, today), [requests, settings, holidays, leaveProfile, policies, today]);
 
   const pending = useMemo(() => requests.filter((r) => r.status === "pending"), [requests]);
   const pendingDays = pending.reduce((a, r) => a + r.days, 0);
@@ -370,8 +371,9 @@ function BalanceCard() {
   const requests = useAppStore((s) => s.requests);
   const settings = useAppStore((s) => s.settings);
   const holidays = useAppStore((s) => s.holidays);
+  const policies = useAppStore((s) => s.policies);
   const leaveProfile = useLeaveProfile();
-  const stats = useMemo(() => computeLeaveStats({ requests, settings, holidays, profile: leaveProfile }, today), [requests, settings, holidays, leaveProfile, today]);
+  const stats = useMemo(() => computeLeaveStats({ requests, settings, holidays, profile: leaveProfile, policies }, today), [requests, settings, holidays, leaveProfile, policies, today]);
 
   const total = stats.contract + stats.carryover;
   const used = stats.taken + stats.upcoming;

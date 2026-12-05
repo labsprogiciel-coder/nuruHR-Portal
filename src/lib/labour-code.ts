@@ -1,11 +1,12 @@
 import { addDays, addMonths, daysInMonth, diffDays, rangeKeys } from "./dates";
-import type { Dependent, Employee, FixedTermContract, FixedTermExemption, LeaveRequest, LeaveType, TrialCategory } from "./types";
+import type { Dependent, Employee, FixedTermContract, FixedTermExemption, LeaveRequest, LeaveType, SeniorityStep, TrialCategory } from "./types";
 
 /**
  * Leave rules from the Burkina Faso Labour Code: Loi n° 013-2026/ALP du 6 mai 2026, promulgated by
  * décret n° 2026-0613/PF on 25 May 2026. It repeals Loi n° 028-2008/AN (art. 440).
  * These are statutory minimums; a contract or collective agreement may be more generous,
- * which is why the yearly allowance in Settings can go above 30 days but not below.
+ * which is why the leave policy (policies.ts) can raise the yearly allowance, seniority steps
+ * and sick pay above them but not below.
  */
 export const LABOUR_CODE = {
   country: "Burkina Faso",
@@ -19,10 +20,10 @@ export const ANNUAL_DAYS_PER_MONTH = 2.5;
 export const STATUTORY_ANNUAL_DAYS = 12 * ANNUAL_DAYS_PER_MONTH;
 
 /** Extra working days after 20, 25 and 30 years with the same employer (art. 181). */
-const SENIORITY_STEPS: [years: number, days: number][] = [
-  [30, 6],
-  [25, 4],
-  [20, 2],
+export const SENIORITY_STEPS: readonly SeniorityStep[] = [
+  { years: 20, days: 2 },
+  { years: 25, days: 4 },
+  { years: 30, days: 6 },
 ];
 
 /** Absences for family events affecting the employee's household aren't deducted, up to this many working days a year (art. 183). */
@@ -321,8 +322,13 @@ export function serviceYears(startDate: string, requests: Pick<LeaveRequest, "ty
   return yearsOfService(startDate, addDays(today, -suspendedDays(requests, startDate, addDays(today, -1))));
 }
 
-export function seniorityBonusDays(years: number): number {
-  return SENIORITY_STEPS.find(([min]) => years >= min)?.[1] ?? 0;
+/**
+ * The seniority bonus for `years` of service: the larger of the legal step reached (art. 181) and
+ * the company step reached (`extra`, from the leave policy). Company steps don't add to the legal
+ * ones: 21 years with a company step of +1 after 10 years is still +2.
+ */
+export function seniorityBonusDays(years: number, extra: readonly SeniorityStep[] = []): number {
+  return Math.max(0, ...[...SENIORITY_STEPS, ...extra].filter((s) => years >= s.years).map((s) => s.days));
 }
 
 /** Whole years of service on `today`. */
@@ -381,6 +387,9 @@ export function youngMotherBonusDays(p: YoungMotherFacts | undefined, today: str
  *   the nearest half day like the hiring-year pro-rating; never below 0. 60 days off with 30 days a
  *   year takes off 5.
  * - The seniority bonus reads serviceYears, which leaves those days out.
+ *
+ * `yearlyDays` is the leave policy's yearly allowance for the leave year (the version in force on
+ * 1 January), `seniorityExtra` the company seniority steps in force on `today` (see policies.ts).
  */
 export function annualEntitlement(
   yearlyDays: number,
@@ -388,6 +397,7 @@ export function annualEntitlement(
   today: string,
   mother?: YoungMotherFacts,
   requests: Pick<LeaveRequest, "type" | "status" | "from" | "to">[] = [],
+  seniorityExtra: readonly SeniorityStep[] = [],
 ) {
   const year = Number(today.slice(0, 4));
   // Not started by the end of the leave year: nothing yet, young-mother days included
@@ -403,7 +413,7 @@ export function annualEntitlement(
   const off = suspendedDays(requests, `${year}-01-01`, `${year}-12-31`);
   const unpaidLeave = Math.min(base, unpaidLeaveReduction(yearlyDays, off));
   base -= unpaidLeave;
-  const seniority = startDate ? seniorityBonusDays(serviceYears(startDate, requests, today)) : 0;
+  const seniority = startDate ? seniorityBonusDays(serviceYears(startDate, requests, today), seniorityExtra) : 0;
   const youngMother = notYetHired ? 0 : youngMotherBonusDays(mother, today);
   return { base, seniority, youngMother, unpaidLeave, total: base + seniority + youngMother };
 }
@@ -652,15 +662,17 @@ export const SICK_PAY_TIERS: readonly SickPayTier[] = [
  * The art. 113 tier for someone on the first day of a sick absence, by completed years of service
  * (see serviceYears: approved Child care and Spouse care leave before that day doesn't count,
  * art. 109). ASSUMPTION (to confirm with an accountant): with no start date on file, the first
- * tier ("less than a year"), the least generous reading.
+ * tier ("less than a year"), the least generous reading. `tiers` are the leave policy's bands in
+ * force on `firstDay` (see policies.ts), the legal ones by default.
  */
 export function sickPayTier(
   startDate: string | undefined,
   firstDay: string,
   requests: Pick<LeaveRequest, "type" | "status" | "from" | "to">[] = [],
+  tiers: readonly SickPayTier[] = SICK_PAY_TIERS,
 ): SickPayTier {
   const years = startDate ? serviceYears(startDate, requests, firstDay) : 0;
-  return [...SICK_PAY_TIERS].reverse().find((t) => years >= t.minYears) ?? SICK_PAY_TIERS[0];
+  return [...tiers].reverse().find((t) => years >= t.minYears) ?? tiers[0];
 }
 
 /** Calendar days on full pay, and on half pay after them, for a tier. */

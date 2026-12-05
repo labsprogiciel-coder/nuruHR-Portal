@@ -13,6 +13,7 @@ import { formatLong } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { ALLOWANCES, computePayslip } from "@/lib/payroll";
 import { isBatch, PAYOUT_METHODS, PAYOUT_ORDER, payoutError } from "@/lib/payouts";
+import { carryoverCap, rulesAt } from "@/lib/policies";
 import { ME } from "@/lib/team";
 import type { AllowanceKind, ContractType, Employee, PayoutMethod, Sex } from "@/lib/types";
 import { useToday } from "@/hooks/use-today";
@@ -104,7 +105,7 @@ function parseAllowances(a: Record<AllowanceKind, string>): Employee["allowances
 }
 
 /** What's wrong with each field, if anything. Dates are YYYY-MM-DD, so they compare as strings. */
-function problems(d: Draft, today: string, saved: Employee | undefined) {
+function problems(d: Draft, today: string, saved: Employee | undefined, maxCarryover: number) {
   const salary = Number(d.monthlySalary);
   const carryover = Number(d.carryoverDays);
   // A CDD with a history gets its end from the Contract tab (its latest entry), not from here
@@ -130,7 +131,11 @@ function problems(d: Draft, today: string, saved: Employee | undefined) {
     ...trialProblems({ ...d, contractEnd: contractEndToSave(d, saved, today) }, saved?.trialEnd ?? ""),
     workVisaOn: visaProblem(d),
     monthlySalary: Number.isInteger(salary) && salary > 0 ? null : "Enter the gross monthly salary in FCFA.",
-    carryoverDays: Number.isFinite(carryover) && carryover >= 0 && carryover <= 60 ? null : "Between 0 and 60 days.",
+    // Capped by the leave policy of the year; a figure already on file above a lowered cap can be kept
+    carryoverDays:
+      Number.isFinite(carryover) && carryover >= 0 && (carryover <= maxCarryover || carryover === saved?.carryoverDays)
+        ? null
+        : `Between 0 and ${maxCarryover} days (leave policy).`,
     allowances: Object.values(d.allowances).every((v) => !v || (Number.isInteger(Number(v)) && Number(v) >= 0))
       ? null
       : "Allowances are whole amounts in FCFA.",
@@ -163,6 +168,8 @@ export function EmployeeDialog({
   const today = useToday();
   const add = useAppStore((s) => s.addEmployee);
   const update = useAppStore((s) => s.updateEmployee);
+  const policies = useAppStore((s) => s.policies);
+  const maxCarryover = carryoverCap(policies, today);
   const [draft, setDraft] = useState<Draft>(() => toDraft(employee, today));
   const [showErrors, setShowErrors] = useState(false);
   const [lastKey, setLastKey] = useState<string | null>(null);
@@ -180,7 +187,7 @@ export function EmployeeDialog({
 
   // Changing the category, start date, renewal or extension can move the automatic trial end
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => withAutoTrialEnd(d, { ...d, [k]: v }, today));
-  const errors = problems(draft, today, employee);
+  const errors = problems(draft, today, employee, maxCarryover);
   const err = (k: keyof typeof errors) => (showErrors ? errors[k] : null);
   // Going to Family closes the dialog, so don't offer it while there are unsaved edits.
   const edited = !!employee && JSON.stringify(draft) !== JSON.stringify(toDraft(employee, today));
@@ -199,7 +206,7 @@ export function EmployeeDialog({
           dependents: employee?.dependents ?? 0,
           executive: draft.executive,
           allowances: parseAllowances(draft.allowances),
-        }).net
+        }, {}, 0, 1, undefined, 0, rulesAt(policies, today).payroll).net
       : null;
 
   const others = team.filter((e) => e.id !== employee?.id);
@@ -461,18 +468,17 @@ export function EmployeeDialog({
                 label="Leave carried over (days)"
                 htmlFor="emp-carryover"
                 error={err("carryoverDays")}
-                hint={employee?.id === ME ? "Your own carryover is set in Settings." : undefined}
+                hint={`At most ${maxCarryover} days under the leave policy`}
               >
                 <Input
                   id="emp-carryover"
                   type="number"
                   inputMode="decimal"
                   min={0}
-                  max={60}
+                  max={maxCarryover}
                   step={0.5}
                   className="tabular-nums"
                   value={draft.carryoverDays}
-                  disabled={employee?.id === ME}
                   onChange={(e) => set("carryoverDays", e.target.value)}
                   aria-invalid={!!err("carryoverDays")}
                 />

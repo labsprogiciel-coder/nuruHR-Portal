@@ -1,8 +1,9 @@
 import { withAssumedDeclarations } from "./cnss-declarations";
 import { withDerivedCounts } from "./family";
 import { withAssumedAllowances } from "./leave-allowance";
+import { statutoryRules } from "./policies";
 import { allRequests, freezeRuns, ME } from "./team";
-import type { AppState, Asset, Dependent, Employee, FixedTermContract, TeamRequest } from "./types";
+import type { AppState, Asset, Dependent, Employee, FixedTermContract, PolicyVersion, TeamRequest } from "./types";
 
 /** The calendar opens on the week shown in the design, with Tue Nov 10 selected. */
 export const DESIGN_DATE = "2026-11-10";
@@ -10,7 +11,7 @@ export const DESIGN_DATE = "2026-11-10";
 /** Used only for server rendering; the browser swaps in the real date on hydration. */
 export const SERVER_TODAY = "2026-10-26";
 
-export const STATE_VERSION = 16;
+export const STATE_VERSION = 17;
 
 /**
  * The demo's leave allowances (art. 194) are recorded as paid for annual leave that started
@@ -53,13 +54,57 @@ export const SEED_BOUKARY_DEPARTURE: NonNullable<Employee["departure"]> = {
   },
 };
 
+/** Who prepared the seed's draft policy: the signed-in user (the profile's name). */
+const SEED_PREPARER = "Aminata Ouédraogo";
+
+/**
+ * The demo's policies: v1, the statutory rules from 1 January 2026, its CNSS rates checked by
+ * Rasmané Sawadogo; and v2 waiting for approval: 32 days a year and a company step of +1 working
+ * day after 10 years, from 1 January 2027.
+ */
+export function seedPolicies(): PolicyVersion[] {
+  const v1 = statutoryRules();
+  v1.verification.cnss = { verified: true, by: "Rasmané Sawadogo", against: "CNSS circular 2026", on: "2026-03-14" };
+  const v2 = statutoryRules();
+  v2.verification = structuredClone(v1.verification);
+  v2.leave.annualDays = 32;
+  v2.leave.seniorityExtra = [{ years: 10, days: 1 }];
+  return [
+    {
+      id: "pol-1",
+      version: 1,
+      status: "published",
+      effectiveFrom: "2026-01-01",
+      rules: v1,
+      reason: "The Labour Code minimums and the 2026 payroll rates.",
+      preparedBy: SEED_PREPARER,
+      preparedAt: "2025-12-10T09:00:00.000Z",
+      submittedAt: "2025-12-10T09:30:00.000Z",
+      approvedBy: "Issouf Sawadogo",
+      publishedAt: "2025-12-12T10:00:00.000Z",
+    },
+    {
+      id: "pol-2",
+      version: 2,
+      status: "pending",
+      effectiveFrom: "2027-01-01",
+      rules: v2,
+      reason: "Agreed at the 2026 staff meeting: two extra days and a 10-year step.",
+      preparedBy: SEED_PREPARER,
+      preparedById: ME,
+      preparedAt: "2026-11-24T14:00:00.000Z",
+      submittedAt: "2026-11-24T14:20:00.000Z",
+    },
+  ];
+}
+
 export function createSeed(): AppState {
   const seed = seedData();
   // Each employee's dependent count comes from the family register.
   // Everyone's hire is declared to the CNSS (art. 432) except Awa, who has just started.
   const team = withAssumedDeclarations(withDerivedCounts(withSeedPayouts(seed.team), seed.dependents));
   // September and October are closed: their payslips are frozen like any validated month.
-  const payrollRuns = freezeRuns(seed.payrollRuns, team, allRequests(seed), seed.holidays);
+  const payrollRuns = freezeRuns(seed.payrollRuns, team, allRequests(seed), seed.holidays, seed.policies);
   // Leave allowances for annual leave already taken are recorded as paid, at the minimum
   const byId = new Map(team.map((e) => [e.id, e]));
   return {
@@ -298,7 +343,6 @@ function seedData(): AppState {
       weekStartsOn: 0,
       timeFormat: "24h",
       dayStartHour: 6,
-      contractDays: 30,
       carryoverDays: 4,
       showWeekends: true,
       emailNotifications: true,
@@ -544,9 +588,9 @@ function seedData(): AppState {
       teamReq("tr-15", "emp-boukary", "approved", "Annual leave", "2026-12-07", "2026-12-10", 4, "Visiting family in Fada N’Gourma", "2026-11-16"),
     ],
     payrollRuns: {
-      "2026-09": { month: "2026-09", status: "paid", validatedAt: "2026-09-25T09:00:00.000Z", paidAt: "2026-09-30T09:00:00.000Z" },
+      "2026-09": { month: "2026-09", status: "paid", validatedAt: "2026-09-25T09:00:00.000Z", paidAt: "2026-09-30T09:00:00.000Z", rulesVersion: 1 },
       // October was paid on Nov 10, two days after the art. 218 deadline (Nov 8); November isn't paid yet
-      "2026-10": { month: "2026-10", status: "paid", validatedAt: "2026-10-26T09:00:00.000Z", paidAt: "2026-11-10T09:00:00.000Z" },
+      "2026-10": { month: "2026-10", status: "paid", validatedAt: "2026-10-26T09:00:00.000Z", paidAt: "2026-11-10T09:00:00.000Z", rulesVersion: 1 },
     },
     // November's variable pay, entered before validating; and salary advances being repaid.
     payrollInputs: {
@@ -588,6 +632,7 @@ function seedData(): AppState {
       dep("dep-14", "emp-salimata", "Hamidou Zongo", "spouse", "1986-03-08", { countsForIuts: false, note: "HR decision: not counted for IUTS" }),
       dep("dep-15", "emp-rasmata", "Josué Ilboudo", "child", "2024-12-05"),
     ],
+    policies: seedPolicies(),
     // Company equipment: what each person holds, plus stock and repairs.
     assets: [
       asset("as-1", "Laptop", "Dell Latitude 5440", "SN DL5440-7Q2K9", "emp-me", "2023-09-01", "Good", 650_000, "2023-08-20"),

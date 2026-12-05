@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useTheme } from "next-themes";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import {
@@ -8,9 +9,7 @@ import {
   CheckIcon,
   DatabaseIcon,
   DownloadIcon,
-  MinusIcon,
   PaletteIcon,
-  PlusIcon,
   RotateCcwIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
@@ -27,13 +26,13 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatTime } from "@/lib/dates";
-import { LABOUR_CODE, STATUTORY_ANNUAL_DAYS } from "@/lib/labour-code";
+import { LABOUR_CODE } from "@/lib/labour-code";
 import { computeLeaveStats, entitlementBonuses, formatDays } from "@/lib/leave";
+import { ME } from "@/lib/team";
 import type { Settings } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useToday } from "@/hooks/use-today";
@@ -236,70 +235,17 @@ function GeneralTab() {
 
 /* ------------------------------------------------------------------ time off */
 
-function Stepper({
-  id,
-  value,
-  min,
-  max,
-  onChange,
-  label,
-}: {
-  id: string;
-  value: number;
-  min: number;
-  max: number;
-  onChange: (v: number) => void;
-  label: string;
-}) {
-  // Local text only while typing; otherwise the store value is shown.
-  const [text, setText] = useState<string | null>(null);
-  const commit = (v: number) => onChange(Math.min(max, Math.max(min, Math.round(v))));
-  const invalid = text !== null && (text.trim() === "" || Number.isNaN(Number(text)) || Number(text) < min || Number(text) > max);
-
-  return (
-    <div className="flex items-center gap-1 max-sm:w-full">
-      <Button size="icon" className="size-9 max-md:size-10" aria-label={`Decrease ${label}`} disabled={value <= min} onClick={() => commit(value - 1)}>
-        <MinusIcon className="text-icon" />
-      </Button>
-      <Input
-        id={id}
-        inputMode="numeric"
-        className="h-9 w-14 text-center tabular-nums max-md:h-10 max-md:text-[16px] max-sm:flex-1"
-        value={text ?? String(value)}
-        aria-invalid={invalid || undefined}
-        onChange={(e) => {
-          const t = e.target.value.replace(/[^\d]/g, "");
-          setText(t);
-          const n = Number(t);
-          if (t !== "" && n >= min && n <= max) onChange(n);
-        }}
-        onBlur={() => setText(null)}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowUp") {
-            e.preventDefault();
-            commit(value + 1);
-            setText(null);
-          } else if (e.key === "ArrowDown") {
-            e.preventDefault();
-            commit(value - 1);
-            setText(null);
-          }
-        }}
-      />
-      <Button size="icon" className="size-9 max-md:size-10" aria-label={`Increase ${label}`} disabled={value >= max} onClick={() => commit(value + 1)}>
-        <PlusIcon className="text-icon" />
-      </Button>
-    </div>
-  );
-}
-
 function TimeOffTab() {
-  const [settings, set] = useSettings();
+  const [settings] = useSettings();
   const today = useToday();
   const requests = useAppStore((s) => s.requests);
   const holidays = useAppStore((s) => s.holidays);
   const leaveProfile = useLeaveProfile();
-  const stats = useMemo(() => computeLeaveStats({ requests, settings, holidays, profile: leaveProfile }, today), [requests, settings, holidays, leaveProfile, today]);
+  const policies = useAppStore((s) => s.policies);
+  const stats = useMemo(
+    () => computeLeaveStats({ requests, settings, holidays, profile: leaveProfile, policies }, today),
+    [requests, settings, holidays, leaveProfile, policies, today],
+  );
   const total = stats.contract + stats.carryover;
 
   return (
@@ -309,29 +255,26 @@ function TimeOffTab() {
         description={`Your yearly allowance under the ${LABOUR_CODE.name}. Balances everywhere update instantly.`}
       >
         <Row
-          title="Days per year"
-          description={`Paid leave for a full year of service (${STATUTORY_ANNUAL_DAYS}–60). The law's minimum is ${STATUTORY_ANNUAL_DAYS}; a contract can give more.`}
-          htmlFor="st-contract"
-          stack
+          title="These are now in Policies"
+          description={
+            <>
+              Days a year and the carry-over cap are in the{" "}
+              <Link href="/admin/policies/leave" className="text-brand hover-fine:underline">
+                Leave policy
+              </Link>
+              , and the list of{" "}
+              <Link href="/admin/policies/holidays" className="text-brand hover-fine:underline">
+                Public holidays
+              </Link>{" "}
+              is in Policies too. Your own carry-over is on{" "}
+              <Link href={`/admin/employees/${ME}`} className="text-brand hover-fine:underline">
+                your employee file
+              </Link>
+              .
+            </>
+          }
         >
-          <Stepper
-            id="st-contract"
-            label="days per year"
-            value={settings.contractDays}
-            min={STATUTORY_ANNUAL_DAYS}
-            max={60}
-            onChange={(v) => set("contractDays", v)}
-          />
-        </Row>
-        <Row title="Carryover days" description="Unused days deferred from last year with your employer’s agreement (0–30)" htmlFor="st-carryover" stack>
-          <Stepper
-            id="st-carryover"
-            label="carryover days"
-            value={settings.carryoverDays}
-            min={0}
-            max={30}
-            onChange={(v) => set("carryoverDays", v)}
-          />
+          {null}
         </Row>
       </Panel>
       <div className="flex items-center gap-4 rounded-xl border border-hairline bg-app px-4 py-3.5 max-sm:flex-wrap max-sm:gap-3">

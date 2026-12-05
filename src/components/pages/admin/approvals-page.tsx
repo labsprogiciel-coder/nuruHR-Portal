@@ -6,10 +6,12 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { plural } from "@/lib/leave";
 import { relationshipLabel } from "@/lib/family";
-import type { Dependent, LeaveStatus, TeamRequest } from "@/lib/types";
+import { policyApprovalStatus } from "@/lib/policy-view";
+import type { Dependent, LeaveStatus, PolicyVersion, TeamRequest } from "@/lib/types";
 import { useAppStore } from "@/stores/app-store";
 import { Card, EmptyState, PageHeader, PageRoot } from "@/components/pages/shared/page-chrome";
 import { FamilyApprovalRow } from "./family";
+import { PolicyApprovalRow } from "./policies/policy-approval";
 import { ApprovalRow, useTeam } from "./shared";
 
 type Filter = Extract<LeaveStatus, "pending" | "approved" | "declined"> | "all";
@@ -23,14 +25,16 @@ const FILTERS: { value: Filter; label: string }[] = [
 /** Family declarations use the leave filters: a declaration is "Waiting", a rejected one "Declined". */
 const FAMILY_FILTER: Record<Dependent["status"], Exclude<Filter, "all">> = { declared: "pending", approved: "approved", rejected: "declined" };
 
-/** One line in the list: a leave request or a family declaration, with what it sorts by. */
+/** One line in the list: a leave request, a family declaration or a policy version, with what it sorts by. */
 type Row =
+  | { kind: "policy"; id: string; status: Exclude<Filter, "all">; soonest: string; submitted: string; version: PolicyVersion }
   | { kind: "leave"; id: string; status: Exclude<Filter, "all">; soonest: string; submitted: string; request: TeamRequest }
   | { kind: "family"; id: string; status: Exclude<Filter, "all">; soonest: string; submitted: string; dependent: Dependent };
 
 export function ApprovalsPage() {
   const { employees, byId, stats, requests } = useTeam();
   const dependents = useAppStore((s) => s.dependents);
+  const policies = useAppStore((s) => s.policies);
   const [filter, setFilter] = useState<Filter>("pending");
   const [query, setQuery] = useState("");
 
@@ -46,8 +50,15 @@ export function ApprovalsPage() {
       if (d.declaredBy !== "employee" || !byId.has(d.employeeId)) continue;
       list.push({ kind: "family", id: d.id, status: FAMILY_FILTER[d.status], soonest: d.declaredAt.slice(0, 10), submitted: d.declaredAt, dependent: d });
     }
+    // Policy versions sent for approval (PRO-262): waiting, published (Approved), declined back to draft
+    for (const v of policies) {
+      const status = policyApprovalStatus(v);
+      if (!status) continue;
+      const submitted = v.declined && status === "declined" ? v.declined.at : (v.publishedAt ?? v.submittedAt ?? v.preparedAt);
+      list.push({ kind: "policy", id: v.id, status, soonest: v.effectiveFrom, submitted, version: v });
+    }
     return list;
-  }, [requests, dependents, byId]);
+  }, [requests, dependents, byId, policies]);
 
   const counts = useMemo(() => {
     const c: Record<Filter, number> = { pending: 0, approved: 0, declined: 0, all: 0 };
@@ -63,6 +74,7 @@ export function ApprovalsPage() {
     const list = all.filter((r) => {
       if (filter !== "all" && r.status !== filter) return false;
       if (!q) return true;
+      if (r.kind === "policy") return ["policy", "leave policy", "payroll", `v${r.version.version}`, r.version.preparedBy, r.version.reason].some((v) => v?.toLowerCase().includes(q));
       const e = byId.get(r.kind === "leave" ? r.request.employeeId : r.dependent.employeeId);
       const fields =
         r.kind === "leave"
@@ -84,7 +96,7 @@ export function ApprovalsPage() {
         description={
           counts.pending
             ? `${plural(counts.pending, "request", "requests")} waiting across ${plural(employees.length, "employee", "employees")}`
-            : "Every leave request and family declaration has been reviewed"
+            : "Every leave request, family declaration and policy has been reviewed"
         }
       />
 
@@ -105,7 +117,7 @@ export function ApprovalsPage() {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search name, department, type, family"
+            placeholder="Search name, department, type, family, policy"
             aria-label="Search requests"
             className="h-9 w-64 pl-8 max-md:h-10 max-md:w-full max-md:text-[16px]"
           />
@@ -121,7 +133,7 @@ export function ApprovalsPage() {
               <EmptyState
                 icon={<InboxIcon />}
                 title={filter === "pending" ? "You're all caught up" : "Nothing here yet"}
-                hint={filter === "pending" ? "New leave requests and family declarations will show up here." : undefined}
+                hint={filter === "pending" ? "New leave requests, family declarations and policies will show up here." : undefined}
               />
             )
           ) : (
@@ -129,8 +141,10 @@ export function ApprovalsPage() {
               {rows.map((r) =>
                 r.kind === "leave" ? (
                   <ApprovalRow key={r.id} request={r.request} employee={byId.get(r.request.employeeId)} stats={stats.get(r.request.employeeId)} />
-                ) : (
+                ) : r.kind === "family" ? (
                   <FamilyApprovalRow key={r.id} dependent={r.dependent} employee={byId.get(r.dependent.employeeId)} />
+                ) : (
+                  <PolicyApprovalRow key={r.id} version={r.version} />
                 ),
               )}
             </ul>

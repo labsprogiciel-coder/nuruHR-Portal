@@ -36,6 +36,7 @@ import {
   REVIEW_AGE,
 } from "@/lib/family";
 import { PAYROLL_RULES } from "@/lib/payroll";
+import { rulesAt } from "@/lib/policies";
 import type { Dependent, DependentRelationship, Employee } from "@/lib/types";
 import { useToday } from "@/hooks/use-today";
 import { useAppStore } from "@/stores/app-store";
@@ -46,12 +47,19 @@ import { DeclineDialog, EmployeeAvatar } from "./shared";
 const pct = (n: number) => `${Math.round(n * 1000) / 10}%`;
 const MAX_COUNTED = PAYROLL_RULES.iuts.familyReduction.length - 1;
 
+/** The IUTS family reduction table in force today (policies.ts). */
+function useReductionTable() {
+  const today = useToday();
+  const policies = useAppStore((s) => s.policies);
+  return rulesAt(policies, today).payroll.iuts.familyReduction;
+}
+
 /** Where an employee's family register lives in their file. */
 export const familyHref = (employeeId: string) => `/admin/employees/${employeeId}#family`;
 
-/** "2 count for IUTS · 10% tax reduction", with a word when more are counted than the cap. */
-export function iutsSummary(count: number) {
-  const rate = familyReductionRate(count);
+/** "2 count for IUTS · 10% tax reduction", with a word when more are counted than the cap. `table`: the policy's reductions in force. */
+export function iutsSummary(count: number, table?: readonly number[]) {
+  const rate = familyReductionRate(count, table);
   if (!count) return "None count for IUTS";
   return `${count} count${count === 1 ? "s" : ""} for IUTS · ${pct(rate)} tax reduction${count > MAX_COUNTED ? ` (at most ${MAX_COUNTED} count)` : ""}`;
 }
@@ -128,6 +136,7 @@ function DependentDetails({ d, today }: { d: Dependent; today: string }) {
 export function FamilyCard({ employee: e, canEdit }: { employee: Employee; canEdit: boolean }) {
   const today = useToday();
   const all = useAppStore((s) => s.dependents);
+  const table = useReductionTable();
   const review = useAppStore((s) => s.reviewDependent);
   const remove = useAppStore((s) => s.removeDependent);
   const [editing, setEditing] = useState<Dependent | "new" | null>(null);
@@ -145,7 +154,7 @@ export function FamilyCard({ employee: e, canEdit }: { employee: Employee; canEd
     <Card>
       <CardHeader
         title="Family"
-        description={[iutsSummary(counted), covered ? `${covered} in the health cover` : null, waiting ? `${waiting} awaiting approval` : null]
+        description={[iutsSummary(counted, table), covered ? `${covered} in the health cover` : null, waiting ? `${waiting} awaiting approval` : null]
           .filter(Boolean)
           .join(" · ")}
         actions={
@@ -337,6 +346,7 @@ export function DependentDialog({
   const today = useToday();
   const add = useAppStore((s) => s.addDependent);
   const update = useAppStore((s) => s.updateDependent);
+  const table = useReductionTable();
   const [draft, setDraft] = useState<Draft>(() => toDraft(dependent));
   const [showErrors, setShowErrors] = useState(false);
   const [lastKey, setLastKey] = useState<string | null>(null);
@@ -449,7 +459,7 @@ export function DependentDialog({
               <Label htmlFor="dep-iuts" className="t-14 grid min-w-0 flex-1 gap-0.5 font-normal text-fg">
                 Counts for IUTS
                 <span className="t-12 text-fg-2">
-                  Lowers income tax: {pct(familyReductionRate(1))} to {pct(familyReductionRate(MAX_COUNTED))} for 1 to {MAX_COUNTED}+ dependents. Your decision, per person.
+                  Lowers income tax: {pct(familyReductionRate(1, table))} to {pct(familyReductionRate(MAX_COUNTED, table))} for 1 to {MAX_COUNTED}+ dependents. Your decision, per person.
                 </span>
               </Label>
               <Switch id="dep-iuts" checked={draft.countsForIuts} onCheckedChange={(v) => set("countsForIuts", v)} className="mt-0.5" />

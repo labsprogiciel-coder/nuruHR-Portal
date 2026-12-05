@@ -1,3 +1,4 @@
+import type { SickPayTier } from "./labour-code";
 import type { Payslip } from "./payroll";
 
 export type EventColor = "green" | "purple" | "cyan" | "orange" | "pink" | "blue";
@@ -98,8 +99,10 @@ export type Settings = {
   weekStartsOn: 0 | 1;
   timeFormat: "24h" | "12h";
   dayStartHour: number;
-  /** Paid leave per full year of service (Labour Code minimum: 30 calendar days) */
-  contractDays: number;
+  /**
+   * The signed-in user's own carried-over leave days (everyone else's is on their employee file).
+   * Edited from their employee file. The yearly allowance moved to the leave policy in v17.
+   */
   carryoverDays: number;
   showWeekends: boolean;
   emailNotifications: boolean;
@@ -114,6 +117,8 @@ export type AppNotification = {
   createdAt: string;
   read: boolean;
   href?: string;
+  /** The policy version whose publication it announces: undoing that publication withdraws it */
+  policyId?: string;
 };
 
 export type DocCategory = "Contract" | "Payslip" | "Policy" | "Medical" | "Tax" | "Other";
@@ -367,6 +372,12 @@ export type PayrollRun = {
   payments?: { method: PayoutMethod; employees: number; total: number }[];
   /** Payslips frozen at validation, by employee id, so later raises don't rewrite a closed month */
   lines?: Record<string, Payslip>;
+  /**
+   * The policy version whose payroll rules the month was computed with, set at validation (0: the
+   * statutory rules, no version published). Absent on months validated before policies were
+   * versioned (v17).
+   */
+  rulesVersion?: number;
 };
 
 export type AssetCategory = "Laptop" | "Phone" | "Tablet" | "Vehicle" | "Motorbike" | "Other";
@@ -422,6 +433,81 @@ export type Dependent = {
 /** A colleague's leave request. The signed-in user's own requests live in `requests`. */
 export type TeamRequest = LeaveRequest & { employeeId: string };
 
+/** A company seniority step: `days` extra working days once `years` of service are completed. */
+export type SeniorityStep = { years: number; days: number };
+
+/** The leave rules a policy version sets (see policies.ts). */
+export type LeavePolicy = {
+  /** Paid leave per full year of service, in calendar days (art. 180: at least 30) */
+  annualDays: number;
+  /** The most days an employee's carry-over can be */
+  carryoverMax: number;
+  /** Company steps on top of the legal 20/25/30-year ones (art. 181); the larger bonus reached applies */
+  seniorityExtra: SeniorityStep[];
+  /** The five art. 113 bands, each at least the legal months */
+  sickPayTiers: SickPayTier[];
+};
+
+export type ExemptRule = { share: number; cap: number };
+
+/**
+ * The payroll rules a policy version sets. Unlike PAYROLL_RULES, the last IUTS band's upper bound
+ * is null (no upper bound), because Infinity doesn't survive JSON (it becomes null in storage).
+ */
+export type PayrollPolicy = {
+  cnss: { ceiling: number; employee: number; employer: { pension: number; family: number; workAccidents: number } };
+  iuts: {
+    abatement: { staff: number; executive: number };
+    /** [upper bound of the band in FCFA, or null for the last band; rate] */
+    brackets: [number | null, number][];
+    /** Reduction of the tax for 0, 1, 2, 3 and 4+ dependents */
+    familyReduction: number[];
+    exempt: { housing: ExemptRule; transport: ExemptRule; function: ExemptRule };
+  };
+  time: {
+    monthlyHours: number;
+    overtime: { first: number; beyond: number };
+    /** Shown, not editable: unpaid days and sick days are priced at salary ÷ 30 everywhere */
+    daysPerMonth: number;
+  };
+};
+
+export type VerificationBlock = "cnss" | "iuts" | "time";
+
+/** Who checked a payroll block against which text, and when. Metadata only: it changes no figure. */
+export type Verification = { verified: boolean; by?: string; against?: string; on?: string };
+
+export type PolicyRules = {
+  leave: LeavePolicy;
+  payroll: PayrollPolicy;
+  verification: Record<VerificationBlock, Verification>;
+};
+
+export type PolicyStatus = "draft" | "pending" | "published" | "discarded";
+
+/** One version of the company's rules. Only published versions apply (see rulesAt in policies.ts). */
+export type PolicyVersion = {
+  id: string;
+  /** Global and increasing; a draft takes the next number */
+  version: number;
+  status: PolicyStatus;
+  /** First day the rules apply, YYYY-MM-DD */
+  effectiveFrom: string;
+  rules: PolicyRules;
+  /** Why the rules change, required to send for approval */
+  reason?: string;
+  preparedBy: string;
+  /** The employee file of whoever prepared it (the signed-in user), so a later rename can't approve it */
+  preparedById?: string;
+  /** ISO timestamp */
+  preparedAt: string;
+  submittedAt?: string;
+  approvedBy?: string;
+  publishedAt?: string;
+  /** Set when an approver sends it back to draft */
+  declined?: { by: string; note: string; at: string };
+};
+
 export type AppState = {
   version: number;
   workspaceId: string;
@@ -448,4 +534,6 @@ export type AppState = {
   advances: Advance[];
   /** The family register: every employee's dependents */
   dependents: Dependent[];
+  /** Every version of the company's leave and payroll rules, oldest first (v17) */
+  policies: PolicyVersion[];
 };

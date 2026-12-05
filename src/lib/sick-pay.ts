@@ -1,5 +1,5 @@
 import { addDays, daysInMonth, rangeKeys } from "./dates";
-import { SICK_PAY_DAYS_PER_MONTH, sickPayQuota, sickPayTier, type SickPayTier } from "./labour-code";
+import { SICK_PAY_DAYS_PER_MONTH, SICK_PAY_TIERS, sickPayQuota, sickPayTier, type SickPayTier } from "./labour-code";
 import type { LeaveRequest, TeamRequest } from "./types";
 
 /**
@@ -28,6 +28,13 @@ export type SickSplit = { full: number; half: number; unpaid: number };
 
 const NONE: SickSplit = { full: 0, half: 0, unpaid: 0 };
 
+/**
+ * The art. 113 bands in force on a day: the leave policy's (see sickTiersOn in policies.ts), the
+ * legal ones by default. The bands of an absence are read on its first day, like its tier.
+ */
+export type TiersOn = (date: string) => readonly SickPayTier[];
+const LEGAL: TiersOn = () => SICK_PAY_TIERS;
+
 /** One employee's requests, out of everyone's (see allRequests). */
 export function requestsOf<T extends Pick<TeamRequest, "employeeId">>(requests: T[], employeeId: string): T[] {
   return requests.filter((r) => r.employeeId === employeeId);
@@ -53,7 +60,7 @@ export function sickAbsences(requests: SickRequest[]): { from: string; to: strin
 }
 
 /** Every sick day in `year`, oldest first, with how it is paid. */
-export function sickDays(requests: SickRequest[], startDate: string | undefined, year: number): SickDay[] {
+export function sickDays(requests: SickRequest[], startDate: string | undefined, year: number, tiersOn: TiersOn = LEGAL): SickDay[] {
   // Days before someone started are not theirs to be paid for, nor count against the allowance
   const first = startDate && startDate > `${year}-01-01` ? startDate : `${year}-01-01`;
   const last = `${year}-12-31`;
@@ -61,7 +68,7 @@ export function sickDays(requests: SickRequest[], startDate: string | undefined,
   for (const a of sickAbsences(requests)) {
     if (a.to < first || a.from > last) continue;
     // The tier is read on the absence's own first day, even when it began the year before
-    const tier = sickPayTier(startDate, a.from, requests);
+    const tier = sickPayTier(startDate, a.from, requests, tiersOn(a.from));
     const quota = sickPayQuota(tier);
     for (const date of rangeKeys(a.from < first ? first : a.from, a.to > last ? last : a.to)) {
       const used = days.length;
@@ -83,11 +90,11 @@ export function splitDays(days: SickDay[], from: string, to: string): SickSplit 
  * count: from their start date (see sickDays) to `lastDay` (the earlier of departure and contract end, see
  * employmentEnd), the same days monthShare pays for.
  */
-export function sickMonth(requests: SickRequest[], startDate: string | undefined, month: string, lastDay?: string): SickSplit {
+export function sickMonth(requests: SickRequest[], startDate: string | undefined, month: string, lastDay?: string, tiersOn: TiersOn = LEGAL): SickSplit {
   const from = `${month}-01`;
   const end = `${month}-${String(daysInMonth(from)).padStart(2, "0")}`;
   const to = lastDay && lastDay < end ? lastDay : end;
-  return splitDays(sickDays(requests, startDate, Number(month.slice(0, 4))), from, to);
+  return splitDays(sickDays(requests, startDate, Number(month.slice(0, 4)), tiersOn), from, to);
 }
 
 export type SickYear = SickSplit & {
@@ -101,10 +108,10 @@ export type SickYear = SickSplit & {
 };
 
 /** Where an employee stands for sick pay in `today`'s calendar year. */
-export function sickYear(requests: SickRequest[], startDate: string | undefined, today: string): SickYear {
+export function sickYear(requests: SickRequest[], startDate: string | undefined, today: string, tiersOn: TiersOn = LEGAL): SickYear {
   const year = Number(today.slice(0, 4));
-  const days = sickDays(requests, startDate, year);
-  const tier = sickPayTier(startDate, today, requests);
+  const days = sickDays(requests, startDate, year, tiersOn);
+  const tier = sickPayTier(startDate, today, requests, tiersOn(today));
   const quota = sickPayQuota(tier);
   const used = days.length;
   return {
@@ -122,13 +129,19 @@ export function sickYear(requests: SickRequest[], startDate: string | undefined,
  * other requests. `excludeId` leaves out the request being edited. Days another approved sick
  * request already covers still count here, since this certificate covers them too.
  */
-export function requestSickPay(requests: SickRequest[], startDate: string | undefined, range: { from: string; to: string }, excludeId?: string): SickSplit {
+export function requestSickPay(
+  requests: SickRequest[],
+  startDate: string | undefined,
+  range: { from: string; to: string },
+  excludeId?: string,
+  tiersOn: TiersOn = LEGAL,
+): SickSplit {
   if (!range.from || !range.to || range.to < range.from) return { ...NONE };
   const others = requests.filter((r) => !excludeId || r.id !== excludeId);
   const all: SickRequest[] = [...others, { type: "Sick", status: "approved", from: range.from, to: range.to }];
   const split = { ...NONE };
   for (let y = Number(range.from.slice(0, 4)); y <= Number(range.to.slice(0, 4)); y++) {
-    const s = splitDays(sickDays(all, startDate, y), range.from, range.to);
+    const s = splitDays(sickDays(all, startDate, y, tiersOn), range.from, range.to);
     split.full += s.full;
     split.half += s.half;
     split.unpaid += s.unpaid;
